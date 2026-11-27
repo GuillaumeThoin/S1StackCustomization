@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- Import local paths (defines MonoGamePath, Il2CppGamePath, etc.) -->
+	<Import Project="local.props" Condition="Exists('local.props')" />
+	<PropertyGroup>
+		<AssemblyName>S1StackCustomization_$(Configuration)</AssemblyName>
+		<RootNamespace>S1StackCustomization</RootNamespace>
+		<LangVersion>latest</LangVersion>
+		<Configurations>Il2Cpp;Mono</Configurations>
+		<Platforms>AnyCPU</Platforms>
+		<OutputPath>bin\</OutputPath>
+		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+		<GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+		<DebugType>none</DebugType>
+		<DebugSymbols>false</DebugSymbols>
+	</PropertyGroup>
+	<!-- Target frameworks per build -->
+	<PropertyGroup Condition="'$(Configuration)' == 'Il2Cpp'">
+		<TargetFramework>net6.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<DefineConstants>$(DefineConstants);IL2CPP</DefineConstants>
+		<GenerateDependencyFile>false</GenerateDependencyFile>
+	</PropertyGroup>
+	<PropertyGroup Condition="'$(Configuration)' == 'Mono'">
+		<TargetFramework>net472</TargetFramework>
+		<Nullable>disable</Nullable>
+		<ImplicitUsings>disable</ImplicitUsings>
+		<DefineConstants>$(DefineConstants);MONO</DefineConstants>
+	</PropertyGroup>
+	<!-- Il2Cpp references -->
+	<ItemGroup Condition="'$(Configuration)' == 'Il2Cpp'">
+		<Reference Include="MelonLoader">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\net6\MelonLoader.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="0Harmony">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\net6\0Harmony.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Il2CppInterop.Runtime">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\net6\Il2CppInterop.Runtime.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Il2CppScheduleOne.Core">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\Il2CppScheduleOne.Core.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Il2CppFishNet.Runtime">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\Il2CppFishNet.Runtime.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="GameKit.Utilities">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\Il2CppGameKit.Utilities.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Il2Cppmscorlib">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\Il2Cppmscorlib.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Il2CppSystem.Core">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\Il2CppSystem.Core.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Assembly-CSharp">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\Assembly-CSharp.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Assembly-CSharp-firstpass">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\Assembly-CSharp-firstpass.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\UnityEngine.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.CoreModule">
+			<HintPath>$(Il2CppGamePath)\MelonLoader\Il2CppAssemblies\UnityEngine.CoreModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+	</ItemGroup>
+	<!-- Mono references -->
+	<ItemGroup Condition="'$(Configuration)' == 'Mono'">
+		<Reference Include="System" />
+		<Reference Include="System.Core" />
+		<Reference Include="MelonLoader">
+			<HintPath>$(MonoGamePath)\MelonLoader\net35\MelonLoader.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="0Harmony">
+			<HintPath>$(MonoGamePath)\MelonLoader\net35\0Harmony.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="ScheduleOne.Core">
+			<HintPath>$(MonoGamePath)\Schedule I_Data\Managed\ScheduleOne.Core.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="Assembly-CSharp">
+			<HintPath>$(MonoGamePath)\Schedule I_Data\Managed\Assembly-CSharp.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine">
+			<HintPath>$(MonoGamePath)\Schedule I_Data\Managed\UnityEngine.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.CoreModule">
+			<HintPath>$(MonoGamePath)\Schedule I_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+	</ItemGroup>
+	<ItemGroup>
+		<Compile Include="src\*.cs" />
+	</ItemGroup>
+	<!-- Thunderstore release packaging -->
+	<PropertyGroup>
+		<ReleaseRoot>$(MSBuildProjectDirectory)\release</ReleaseRoot>
+		<ReleaseDir>$(ReleaseRoot)\$(Configuration)\</ReleaseDir>
+		<PackageName>S1StackCustomization_$(Configuration)</PackageName>
+		<PackageVersion>$(Version)</PackageVersion>
+		<PackageVersion Condition="'$(PackageVersion)' == ''">1.0.0</PackageVersion>
+		<PackageAuthor>YourName</PackageAuthor>
+		<PackageDescription>Stack customization mod for Schedule I</PackageDescription>
+		<PackageWebsite>https://github.com/YourName/S1StackCustomization</PackageWebsite>
+	</PropertyGroup>
+	<Target Name="PackageRelease" AfterTargets="Build" Condition="'$(Configuration)' == 'Il2Cpp' OR '$(Configuration)' == 'Mono'">
+		<!-- Clean and recreate the staging folder -->
+		<RemoveDir Directories="$(ReleaseDir)" ContinueOnError="true" />
+		<MakeDir Directories="$(ReleaseDir)Mods" />
+		<!-- Mod DLL goes under Mods -->
+		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ReleaseDir)Mods" />
+		<!-- Copy the existing manifest.json into the package root -->
+		<Copy SourceFiles="$(MSBuildProjectDirectory)\manifest.json" DestinationFolder="$(ReleaseDir)" />
+		<!-- README.md is required by Thunderstore -->
+		<ItemGroup>
+			<ReadmeFile Include="$(MSBuildProjectDirectory)\README.md" />
+			<IconFile Include="$(MSBuildProjectDirectory)\icon.png" />
+		</ItemGroup>
+		<Copy SourceFiles="@(ReadmeFile)" DestinationFolder="$(ReleaseDir)" Condition="Exists('$(MSBuildProjectDirectory)\README.md')" ContinueOnError="true" />
+		<Copy SourceFiles="@(IconFile)" DestinationFolder="$(ReleaseDir)" Condition="Exists('$(MSBuildProjectDirectory)\icon.png')" ContinueOnError="true" />
+		<!-- Create the Thunderstore zip -->
+		<ZipDirectory SourceDirectory="$(ReleaseDir)" DestinationFile="$(ReleaseRoot)\$(PackageName).zip" Overwrite="true" />
+		<Message Importance="high" Text="Thunderstore package created: $(ReleaseRoot)\$(PackageName).zip" />
+	</Target>
+</Project>

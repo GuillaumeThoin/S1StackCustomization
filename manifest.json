@@ -1,0 +1,8 @@
+{
+  "namespace": "GuillaumeThoin",
+  "name": "S1StackCustomization",
+  "version_number": "1.0.0",
+  "website_url": "https://github.com/GuillaumeThoin/S1StackCustomization",
+  "description": "A Schedule I mod that allows customizing item stack limits for all storable items in the game.",
+  "dependencies": []
+}

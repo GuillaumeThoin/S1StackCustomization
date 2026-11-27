@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Il2Cpp" />
+    <BuildType Name="Mono" />
+  </Configurations>
+  <Project Path="S1StackCustomization.csproj" />
+</Solution>
