@@ -69,6 +69,22 @@ namespace S1StackCustomization
 				DiscoverAndApplyStackLimits();
 				_limitsApplied = true;
 			}
+
+			Phone.PhoneAppInjector.BeginInjection();
+		}
+
+		/// <summary>
+		/// Called by MelonLoader when a scene is unloaded.
+		/// Resets the phone app injection state when the "Main" scene unloads so that
+		/// re-entering "Main" injects the Stacks app exactly once and never duplicates icons.
+		/// </summary>
+		/// <param name="buildIndex">Build index of the unloaded scene.</param>
+		/// <param name="sceneName">Name of the unloaded scene. Only "Main" is handled.</param>
+		public override void OnSceneWasUnloaded(int buildIndex, string sceneName)
+		{
+			if (sceneName != "Main") return;
+
+			Phone.PhoneAppInjector.ResetForSceneUnload();
 		}
 
 		/// <summary>

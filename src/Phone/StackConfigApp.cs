@@ -1,0 +1,529 @@
+// File: src/Phone/StackConfigApp.cs
+// Purpose: Lifecycle and open/close coordination for the injected Stacks phone app
+// Author: GTx
+
+#nullable enable
+
+using System;
+using MelonLoader;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+#if IL2CPP
+using Il2CppScheduleOne;
+using Il2CppScheduleOne.DevUtilities;
+using Il2CppScheduleOne.PlayerScripts;
+using Il2CppScheduleOne.UI.Phone;
+using S1Phone = Il2CppScheduleOne.UI.Phone.Phone;
+#elif MONO
+using ScheduleOne;
+using ScheduleOne.DevUtilities;
+using ScheduleOne.PlayerScripts;
+using ScheduleOne.UI.Phone;
+using S1Phone = ScheduleOne.UI.Phone.Phone;
+#endif
+
+namespace S1StackCustomization.Phone
+{
+	/// <summary>
+	/// The Stacks phone app: builds a minimal content panel under the game's AppsCanvas and
+	/// coordinates opening/closing using only public game APIs. The open/close sequence mirrors the
+	/// native <c>App&lt;T&gt;.SetOpen</c> pattern (AppsCanvas/HomeScreen visibility, phone orientation,
+	/// look offset, <c>S1Phone.ActiveApp</c> bookkeeping, and the UIScreenManager screen stack).
+	/// </summary>
+	/// <remarks>
+	/// All Unity work happens on the main thread (driven by the injector's MelonCoroutines routine and
+	/// game event callbacks). Delegate subscriptions are cached in fields and removed in <see cref="Detach"/>.
+	/// </remarks>
+	public sealed class StackConfigApp
+	{
+		/// <summary>
+		/// Name of the app panel GameObject (child of the game AppsCanvas).
+		/// </summary>
+		private const string PanelObjectName = "S1Stacks_AppPanel";
+
+		/// <summary>
+		/// Name of the content root GameObject inside the app panel.
+		/// </summary>
+		private const string ContentObjectName = "S1Stacks_AppContent";
+
+		/// <summary>
+		/// Phone look-offset multiplier while a horizontal app is open (native apps use 0.6).
+		/// </summary>
+		private const float HorizontalLookOffsetMultiplier = 0.6f;
+
+		/// <summary>
+		/// Phone look-offset multiplier when no app is open (native apps use 1).
+		/// </summary>
+		private const float NeutralLookOffsetMultiplier = 1f;
+
+		/// <summary>
+		/// Tracks whether this app is currently open.
+		/// </summary>
+		private bool _isOpen;
+
+		/// <summary>
+		/// The app panel GameObject (child of the AppsCanvas transform).
+		/// </summary>
+		private GameObject? _panel;
+
+		/// <summary>
+		/// The content root inside the panel; toggled with the open state.
+		/// </summary>
+		private GameObject? _content;
+
+		/// <summary>
+		/// The game screen component registered with the UIScreenManager while open.
+		/// </summary>
+		private UIScreen? _screen;
+
+		/// <summary>
+		/// The cloned home-screen icon's selectable, used to restore gamepad focus.
+		/// </summary>
+		private UISelectable? _iconSelectable;
+
+		/// <summary>
+		/// Font reused from the cloned icon's label, if available.
+		/// </summary>
+		private Font? _font;
+
+		/// <summary>
+		/// The discovered-item count label refreshed on every open.
+		/// </summary>
+		private Text? _countText;
+
+		/// <summary>
+		/// Cached delegate for <c>Phone.closeApps</c> (kept to allow unsubscription).
+		/// </summary>
+		private System.Action? _closeAppsAction;
+
+		/// <summary>
+		/// Cached delegate for <c>Phone.onPhoneClosed</c> (kept to allow unsubscription).
+		/// </summary>
+		private System.Action? _phoneClosedAction;
+
+		/// <summary>
+		/// Cached exit-listener delegate (kept to allow deregistration).
+		/// </summary>
+		private GameInput.ExitDelegate? _exitDelegate;
+
+		/// <summary>
+		/// Builds the panel, subscribes to phone events, and registers the exit listener.
+		/// </summary>
+		/// <param name="iconSelectable">The cloned icon's UISelectable, if any (used to restore gamepad focus).</param>
+		/// <param name="font">Font to reuse for panel text; when null, text may be invisible.</param>
+		public void Attach(UISelectable? iconSelectable, Font? font)
+		{
+			_iconSelectable = iconSelectable;
+			_font = font;
+
+			if (_font == null)
+			{
+				MelonLogger.Warning(
+					"S1StackCustomization: no font available for the Stacks app panel; text may be invisible.");
+			}
+
+			BuildPanel();
+			SubscribeToPhoneEvents();
+		}
+
+		/// <summary>
+		/// Toggles the app open/closed state (mirrors the native icon shortcut behaviour).
+		/// </summary>
+		public void ToggleOpen()
+		{
+			SetOpen(!_isOpen);
+		}
+
+		/// <summary>
+		/// Opens or closes the app, mirroring the native <c>App&lt;T&gt;.SetOpen</c> coordination:
+		/// AppsCanvas/HomeScreen visibility, phone orientation and look offset, <c>S1Phone.ActiveApp</c>
+		/// bookkeeping, and the UIScreenManager screen stack.
+		/// </summary>
+		/// <param name="open">True to open the app, false to close it.</param>
+		public void SetOpen(bool open)
+		{
+			try
+			{
+				if (open && _panel == null)
+				{
+					MelonLogger.Error("S1StackCustomization: cannot open the Stacks app; the app panel is missing.");
+					return;
+				}
+
+				if (open && PlayerSingleton<S1Phone>.InstanceExists)
+				{
+					// Mirror the native App<T>.SetOpen warning when another app is already active.
+					GameObject? activeApp = S1Phone.ActiveApp;
+					if (activeApp != null && _panel != null && activeApp != _panel)
+					{
+						MelonLogger.Warning(
+							$"S1StackCustomization: phone app '{activeApp.name}' is already open; opening Stacks on top of it.");
+					}
+				}
+
+				_isOpen = open;
+				if (open)
+				{
+					RefreshCountLabel();
+				}
+
+				// Native App<T>.SetOpen coordination through public APIs only.
+				if (PlayerSingleton<AppsCanvas>.InstanceExists)
+				{
+					PlayerSingleton<AppsCanvas>.Instance.SetIsOpen(open);
+				}
+
+				if (PlayerSingleton<HomeScreen>.InstanceExists)
+				{
+					PlayerSingleton<HomeScreen>.Instance.SetIsOpen(!open);
+				}
+
+				if (open)
+				{
+					if (PlayerSingleton<S1Phone>.InstanceExists)
+					{
+						S1Phone.Instance.SetIsHorizontal(true);
+						S1Phone.Instance.SetLookOffsetMultiplier(HorizontalLookOffsetMultiplier);
+					}
+
+					if (_panel != null)
+					{
+						S1Phone.ActiveApp = _panel;
+					}
+
+					if (_iconSelectable != null && PlayerSingleton<HomeScreen>.InstanceExists)
+					{
+						PlayerSingleton<HomeScreen>.Instance.LastSelectedSelectable = _iconSelectable;
+					}
+
+					if (_screen != null && Singleton<UIScreenManager>.InstanceExists)
+					{
+						Singleton<UIScreenManager>.Instance.AddScreen(_screen);
+					}
+
+					if (_content != null)
+					{
+						_content.SetActive(true);
+					}
+				}
+				else
+				{
+					if (_panel != null && S1Phone.ActiveApp == _panel)
+					{
+						S1Phone.ActiveApp = null;
+					}
+
+					if (_screen != null && Singleton<UIScreenManager>.InstanceExists)
+					{
+						Singleton<UIScreenManager>.Instance.RemoveScreen(_screen);
+					}
+
+					if (PlayerSingleton<S1Phone>.InstanceExists)
+					{
+						S1Phone.Instance.SetIsHorizontal(false);
+						S1Phone.Instance.SetLookOffsetMultiplier(NeutralLookOffsetMultiplier);
+					}
+
+					if (Singleton<CursorManager>.InstanceExists)
+					{
+						Singleton<CursorManager>.Instance.SetCursorAppearance(CursorManager.ECursorType.Default);
+					}
+
+					if (_content != null)
+					{
+						_content.SetActive(false);
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error {(open ? "opening" : "closing")} the Stacks app: {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Unsubscribes all game events, deregisters the exit listener, destroys the panel, and resets
+		/// the app state. Safe to call more than once.
+		/// </summary>
+		public void Detach()
+		{
+			try
+			{
+				if (_exitDelegate != null)
+				{
+					GameInput.DeregisterExitListener(_exitDelegate);
+					_exitDelegate = null;
+				}
+
+				if (PlayerSingleton<S1Phone>.InstanceExists)
+				{
+					S1Phone phone = PlayerSingleton<S1Phone>.Instance;
+					if (_closeAppsAction != null)
+					{
+						phone.closeApps -= _closeAppsAction;
+						_closeAppsAction = null;
+					}
+
+					if (_phoneClosedAction != null)
+					{
+						phone.onPhoneClosed -= _phoneClosedAction;
+						_phoneClosedAction = null;
+					}
+
+					if (_panel != null && S1Phone.ActiveApp == _panel)
+					{
+						S1Phone.ActiveApp = null;
+					}
+				}
+
+				if (_panel != null)
+				{
+					Object.Destroy(_panel);
+					_panel = null;
+				}
+
+				_content = null;
+				_screen = null;
+				_countText = null;
+				_iconSelectable = null;
+				_font = null;
+				_isOpen = false;
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error detaching the Stacks app: {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Subscribes to the phone close events and registers the exit-key listener, mirroring the
+		/// native App&lt;T&gt;.Start wiring.
+		/// </summary>
+		private void SubscribeToPhoneEvents()
+		{
+			try
+			{
+				if (!PlayerSingleton<S1Phone>.InstanceExists)
+				{
+					MelonLogger.Error("S1StackCustomization: Phone instance missing; cannot subscribe to phone events.");
+					return;
+				}
+
+				S1Phone phone = PlayerSingleton<S1Phone>.Instance;
+
+				_closeAppsAction = HandleCloseApps;
+				phone.closeApps += _closeAppsAction;
+
+				_phoneClosedAction = HandlePhoneClosed;
+				phone.onPhoneClosed += _phoneClosedAction;
+
+				CreateExitDelegate();
+				GameInput.RegisterExitListener(_exitDelegate, 1);
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error subscribing to phone events: {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Creates the IL2CPP-safe / Mono-native exit delegate instance.
+		/// </summary>
+		private void CreateExitDelegate()
+		{
+#if IL2CPP
+			// IL2CPP: convert the managed handler to the generated game delegate type.
+			_exitDelegate = Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<GameInput.ExitDelegate>(
+				new System.Action<ExitAction>(HandleExit));
+#else
+			_exitDelegate = new GameInput.ExitDelegate(HandleExit);
+#endif
+		}
+
+		/// <summary>
+		/// Closes the app when the exit key is pressed while it is open (mirrors App&lt;T&gt;.Exit).
+		/// </summary>
+		/// <param name="exit">The game's exit action.</param>
+		private void HandleExit(ExitAction exit)
+		{
+			try
+			{
+				if (exit.Used || !_isOpen)
+				{
+					return;
+				}
+
+				if (!PlayerSingleton<S1Phone>.InstanceExists)
+				{
+					return;
+				}
+
+				S1Phone phone = PlayerSingleton<S1Phone>.Instance;
+				if (!phone.IsOpen || !phone.State.IsAcceptingInput)
+				{
+					return;
+				}
+
+				exit.Used = true;
+				SetOpen(false);
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error in exit-key handler: {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Closes the app when the game requests all phone apps to close.
+		/// </summary>
+		private void HandleCloseApps()
+		{
+			try
+			{
+				if (_isOpen)
+				{
+					SetOpen(false);
+				}
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error in phone closeApps handler: {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Closes the app when the phone itself is closed, so no stale open state survives.
+		/// </summary>
+		private void HandlePhoneClosed()
+		{
+			try
+			{
+				if (_isOpen)
+				{
+					SetOpen(false);
+				}
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error in phone-closed handler: {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Builds the app panel under the AppsCanvas transform and its minimal content root.
+		/// </summary>
+		private void BuildPanel()
+		{
+			if (!PlayerSingleton<AppsCanvas>.InstanceExists)
+			{
+				MelonLogger.Error("S1StackCustomization: AppsCanvas instance missing; cannot build the Stacks app panel.");
+				return;
+			}
+
+			Transform canvasTransform = PlayerSingleton<AppsCanvas>.Instance.transform;
+
+			GameObject panel = new GameObject(PanelObjectName);
+			RectTransform panelRect = panel.AddComponent<RectTransform>();
+			panelRect.SetParent(canvasTransform, false);
+			ConfigureFullStretch(panelRect);
+			panel.layer = canvasTransform.gameObject.layer;
+			_panel = panel;
+			_screen = panel.AddComponent<UIScreen>();
+
+			GameObject content = new GameObject(ContentObjectName);
+			RectTransform contentRect = content.AddComponent<RectTransform>();
+			contentRect.SetParent(panel.transform, false);
+			ConfigureFullStretch(contentRect);
+			_content = content;
+
+			BuildContent(contentRect);
+
+			// Hidden until the app is first opened.
+			content.SetActive(false);
+		}
+
+		/// <summary>
+		/// Builds the minimal Phase 0 content: title, discovered-item count, and hint line.
+		/// </summary>
+		/// <param name="parent">Content root RectTransform.</param>
+		private void BuildContent(RectTransform parent)
+		{
+			CreateText(parent, "S1Stacks_TitleLabel", "Stacks", 48, new Vector2(0f, 140f));
+			_countText = CreateText(parent, "S1Stacks_CountLabel", string.Empty, 28, Vector2.zero);
+			CreateText(parent, "S1Stacks_HintLabel", "Full stack editor arrives in a later phase.", 20, new Vector2(0f, -140f));
+		}
+
+		/// <summary>
+		/// Creates a single centered Text element inside the content root.
+		/// </summary>
+		/// <param name="parent">Content root RectTransform.</param>
+		/// <param name="objectName">GameObject name.</param>
+		/// <param name="text">Initial text.</param>
+		/// <param name="fontSize">Font size.</param>
+		/// <param name="anchoredPosition">Position relative to the content center.</param>
+		private Text CreateText(RectTransform parent, string objectName, string text, int fontSize, Vector2 anchoredPosition)
+		{
+			GameObject labelObject = new GameObject(objectName);
+			RectTransform rect = labelObject.AddComponent<RectTransform>();
+			rect.SetParent(parent, false);
+			rect.anchorMin = new Vector2(0.5f, 0.5f);
+			rect.anchorMax = new Vector2(0.5f, 0.5f);
+			rect.pivot = new Vector2(0.5f, 0.5f);
+			rect.sizeDelta = new Vector2(700f, 80f);
+			rect.anchoredPosition = anchoredPosition;
+			rect.localRotation = Quaternion.identity;
+			rect.localScale = Vector3.one;
+			labelObject.layer = parent.gameObject.layer;
+
+			Text label = labelObject.AddComponent<Text>();
+			label.text = text;
+			label.fontSize = fontSize;
+			label.alignment = TextAnchor.MiddleCenter;
+			label.color = Color.white;
+			if (_font != null)
+			{
+				label.font = _font;
+			}
+
+			return label;
+		}
+
+		/// <summary>
+		/// Refreshes the discovered-item count label from the live registry.
+		/// </summary>
+		private void RefreshCountLabel()
+		{
+			if (_countText == null)
+			{
+				return;
+			}
+
+			try
+			{
+				int count = Utils.ItemDiscoveryUtils.DiscoverStorableItems().Count;
+				_countText.text = $"Discovered storable items: {count}";
+			}
+			catch (Exception ex)
+			{
+				_countText.text = "Discovered storable items: unavailable";
+				MelonLogger.Error($"S1StackCustomization: error refreshing the discovered-item count: {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Stretches a RectTransform to fully cover its parent.
+		/// </summary>
+		/// <param name="rect">The RectTransform to configure.</param>
+		private static void ConfigureFullStretch(RectTransform rect)
+		{
+			rect.anchorMin = Vector2.zero;
+			rect.anchorMax = Vector2.one;
+			rect.pivot = new Vector2(0.5f, 0.5f);
+			rect.offsetMin = Vector2.zero;
+			rect.offsetMax = Vector2.zero;
+			rect.localRotation = Quaternion.identity;
+			rect.localScale = Vector3.one;
+		}
+	}
+}
