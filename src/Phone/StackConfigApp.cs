@@ -15,16 +15,36 @@ using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.UI.Phone;
 using S1Phone = Il2CppScheduleOne.UI.Phone.Phone;
+using S1TmpFontAsset = Il2CppTMPro.TMP_FontAsset;
+using S1TmpTextComponent = Il2CppTMPro.TextMeshProUGUI;
+using S1TmpTextAlignment = Il2CppTMPro.TextAlignmentOptions;
 #elif MONO
 using ScheduleOne;
 using ScheduleOne.DevUtilities;
 using ScheduleOne.PlayerScripts;
 using ScheduleOne.UI.Phone;
 using S1Phone = ScheduleOne.UI.Phone.Phone;
+using S1TmpFontAsset = TMPro.TMP_FontAsset;
+using S1TmpTextComponent = TMPro.TextMeshProUGUI;
+using S1TmpTextAlignment = TMPro.TextAlignmentOptions;
 #endif
 
 namespace S1StackCustomization.Phone
 {
+	/// <summary>
+	/// The kind of text component the game's phone UI uses for app icon labels. The Stacks app panel
+	/// builds its content text components to match the kind detected on the cloned icon's label, so
+	/// panel text renders with the same component type (and font) the game itself uses.
+	/// </summary>
+	public enum PhoneLabelTextKind
+	{
+		/// <summary>Legacy UnityEngine.UI.Text components; the font is a UnityEngine.Font.</summary>
+		Legacy,
+
+		/// <summary>TextMeshPro components; the font is a TMP font asset.</summary>
+		TextMeshPro,
+	}
+
 	/// <summary>
 	/// The Stacks phone app: builds a minimal content panel under the game's AppsCanvas and
 	/// coordinates opening/closing using only public game APIs. The open/close sequence mirrors the
@@ -83,14 +103,30 @@ namespace S1StackCustomization.Phone
 		private UISelectable? _iconSelectable;
 
 		/// <summary>
-		/// Font reused from the cloned icon's label, if available.
+		/// The text component kind detected on the cloned icon's label; drives the component type built
+		/// for the panel text.
+		/// </summary>
+		private PhoneLabelTextKind _labelKind;
+
+		/// <summary>
+		/// Legacy font reused from the cloned icon's label, when the label uses legacy Text.
 		/// </summary>
 		private Font? _font;
 
 		/// <summary>
-		/// The discovered-item count label refreshed on every open.
+		/// TMP font asset reused from the cloned icon's label, when the label uses TextMeshPro.
 		/// </summary>
-		private Text? _countText;
+		private S1TmpFontAsset? _tmpFont;
+
+		/// <summary>
+		/// The discovered-item count label (legacy Text) refreshed on every open; null when the label uses TMP.
+		/// </summary>
+		private Text? _countLegacyText;
+
+		/// <summary>
+		/// The discovered-item count label (TMP) refreshed on every open; null when the label uses legacy Text.
+		/// </summary>
+		private S1TmpTextComponent? _countTmpText;
 
 		/// <summary>
 		/// Cached delegate for <c>Phone.closeApps</c> (kept to allow unsubscription).
@@ -111,13 +147,18 @@ namespace S1StackCustomization.Phone
 		/// Builds the panel, subscribes to phone events, and registers the exit listener.
 		/// </summary>
 		/// <param name="iconSelectable">The cloned icon's UISelectable, if any (used to restore gamepad focus).</param>
-		/// <param name="font">Font to reuse for panel text; when null, text may be invisible.</param>
-		public void Attach(UISelectable? iconSelectable, Font? font)
+		/// <param name="labelKind">The text component kind detected on the cloned icon's label; panel text is built to match.</param>
+		/// <param name="legacyFont">Legacy UnityEngine.Font reused from the cloned icon's label when <paramref name="labelKind"/> is Legacy; may be null.</param>
+		/// <param name="tmpFont">TMP font asset reused from the cloned icon's label when <paramref name="labelKind"/> is TextMeshPro; may be null.</param>
+		public void Attach(UISelectable? iconSelectable, PhoneLabelTextKind labelKind, Font? legacyFont, S1TmpFontAsset? tmpFont)
 		{
 			_iconSelectable = iconSelectable;
-			_font = font;
+			_labelKind = labelKind;
+			_font = legacyFont;
+			_tmpFont = tmpFont;
 
-			if (_font == null)
+			bool hasPanelFont = _labelKind == PhoneLabelTextKind.TextMeshPro ? _tmpFont != null : _font != null;
+			if (!hasPanelFont)
 			{
 				MelonLogger.Warning(
 					"S1StackCustomization: no font available for the Stacks app panel; text may be invisible.");
@@ -285,9 +326,12 @@ namespace S1StackCustomization.Phone
 
 				_content = null;
 				_screen = null;
-				_countText = null;
+				_countLegacyText = null;
+				_countTmpText = null;
 				_iconSelectable = null;
+				_labelKind = PhoneLabelTextKind.Legacy;
 				_font = null;
+				_tmpFont = null;
 				_isOpen = false;
 			}
 			catch (Exception ex)
@@ -444,25 +488,37 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// Builds the minimal Phase 0 content: title, discovered-item count, and hint line.
+		/// Builds the minimal Phase 0 content: title, discovered-item count, and hint line. The text
+		/// component type of each label matches the kind detected on the cloned icon's label.
 		/// </summary>
 		/// <param name="parent">Content root RectTransform.</param>
 		private void BuildContent(RectTransform parent)
 		{
 			CreateText(parent, "S1Stacks_TitleLabel", "Stacks", 48, new Vector2(0f, 140f));
-			_countText = CreateText(parent, "S1Stacks_CountLabel", string.Empty, 28, Vector2.zero);
+			Component countComponent = CreateText(parent, "S1Stacks_CountLabel", string.Empty, 28, Vector2.zero);
 			CreateText(parent, "S1Stacks_HintLabel", "Full stack editor arrives in a later phase.", 20, new Vector2(0f, -140f));
+
+			if (countComponent is Text legacyCount)
+			{
+				_countLegacyText = legacyCount;
+			}
+			else if (countComponent is S1TmpTextComponent tmpCount)
+			{
+				_countTmpText = tmpCount;
+			}
 		}
 
 		/// <summary>
-		/// Creates a single centered Text element inside the content root.
+		/// Creates a single centered text element inside the content root, using the text component kind
+		/// detected on the cloned icon's label (legacy UnityEngine.UI.Text or TextMeshProUGUI).
 		/// </summary>
 		/// <param name="parent">Content root RectTransform.</param>
 		/// <param name="objectName">GameObject name.</param>
 		/// <param name="text">Initial text.</param>
 		/// <param name="fontSize">Font size.</param>
 		/// <param name="anchoredPosition">Position relative to the content center.</param>
-		private Text CreateText(RectTransform parent, string objectName, string text, int fontSize, Vector2 anchoredPosition)
+		/// <returns>The created text component: legacy Text or TMP TextMeshProUGUI, per the detected kind.</returns>
+		private Component CreateText(RectTransform parent, string objectName, string text, int fontSize, Vector2 anchoredPosition)
 		{
 			GameObject labelObject = new GameObject(objectName);
 			RectTransform rect = labelObject.AddComponent<RectTransform>();
@@ -476,17 +532,32 @@ namespace S1StackCustomization.Phone
 			rect.localScale = Vector3.one;
 			labelObject.layer = parent.gameObject.layer;
 
-			Text label = labelObject.AddComponent<Text>();
-			label.text = text;
-			label.fontSize = fontSize;
-			label.alignment = TextAnchor.MiddleCenter;
-			label.color = Color.white;
-			if (_font != null)
+			if (_labelKind == PhoneLabelTextKind.TextMeshPro)
 			{
-				label.font = _font;
+				S1TmpTextComponent tmpLabel = labelObject.AddComponent<S1TmpTextComponent>();
+				tmpLabel.text = text;
+				tmpLabel.fontSize = fontSize;
+				tmpLabel.alignment = S1TmpTextAlignment.Center;
+				tmpLabel.color = Color.white;
+				if (_tmpFont != null)
+				{
+					tmpLabel.font = _tmpFont;
+				}
+
+				return tmpLabel;
 			}
 
-			return label;
+			Text legacyLabel = labelObject.AddComponent<Text>();
+			legacyLabel.text = text;
+			legacyLabel.fontSize = fontSize;
+			legacyLabel.alignment = TextAnchor.MiddleCenter;
+			legacyLabel.color = Color.white;
+			if (_font != null)
+			{
+				legacyLabel.font = _font;
+			}
+
+			return legacyLabel;
 		}
 
 		/// <summary>
@@ -494,7 +565,9 @@ namespace S1StackCustomization.Phone
 		/// </summary>
 		private void RefreshCountLabel()
 		{
-			if (_countText == null)
+			Text? legacyCount = _countLegacyText;
+			S1TmpTextComponent? tmpCount = _countTmpText;
+			if (legacyCount == null && tmpCount == null)
 			{
 				return;
 			}
@@ -502,11 +575,29 @@ namespace S1StackCustomization.Phone
 			try
 			{
 				int count = Utils.ItemDiscoveryUtils.DiscoverStorableItems().Count;
-				_countText.text = $"Discovered storable items: {count}";
+				string value = $"Discovered storable items: {count}";
+				if (legacyCount != null)
+				{
+					legacyCount.text = value;
+				}
+
+				if (tmpCount != null)
+				{
+					tmpCount.text = value;
+				}
 			}
 			catch (Exception ex)
 			{
-				_countText.text = "Discovered storable items: unavailable";
+				if (legacyCount != null)
+				{
+					legacyCount.text = "Discovered storable items: unavailable";
+				}
+
+				if (tmpCount != null)
+				{
+					tmpCount.text = "Discovered storable items: unavailable";
+				}
+
 				MelonLogger.Error($"S1StackCustomization: error refreshing the discovered-item count: {ex}");
 			}
 		}

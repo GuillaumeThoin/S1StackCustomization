@@ -15,11 +15,15 @@ using Il2CppScheduleOne;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.UI.Phone;
 using S1Phone = Il2CppScheduleOne.UI.Phone.Phone;
+using S1TmpFontAsset = Il2CppTMPro.TMP_FontAsset;
+using S1TmpTextComponent = Il2CppTMPro.TextMeshProUGUI;
 #elif MONO
 using ScheduleOne;
 using ScheduleOne.DevUtilities;
 using ScheduleOne.UI.Phone;
 using S1Phone = ScheduleOne.UI.Phone.Phone;
+using S1TmpFontAsset = TMPro.TMP_FontAsset;
+using S1TmpTextComponent = TMPro.TextMeshProUGUI;
 #endif
 
 namespace S1StackCustomization.Phone
@@ -334,14 +338,13 @@ namespace S1StackCustomization.Phone
 				}
 
 				icon = GetOrCreateIcon(container, sourceIcon);
-				WireIcon(icon);
+				IconLabelInfo labelInfo = WireIcon(icon);
 
 				UISelectable? selectable = icon.GetComponent<UISelectable>();
 				RegisterSelectableForGamepad(selectable);
 
-				Font? panelFont = GetIconLabelFont(icon);
 				var app = new StackConfigApp();
-				app.Attach(selectable, panelFont);
+				app.Attach(selectable, labelInfo.Kind, labelInfo.LegacyFont, labelInfo.TmpFont);
 				_app = app;
 
 				MelonLogger.Msg("S1StackCustomization: Stacks phone app injected; open it from the phone home screen.");
@@ -382,7 +385,8 @@ namespace S1StackCustomization.Phone
 		/// Renames, hides the notification badge, relabels, reskins, and rewires the cloned icon.
 		/// </summary>
 		/// <param name="icon">The cloned icon GameObject.</param>
-		private static void WireIcon(GameObject icon)
+		/// <returns>The label text component detection (kind and font) used to configure the app panel.</returns>
+		private static IconLabelInfo WireIcon(GameObject icon)
 		{
 			Transform? notifications = icon.transform.Find(NotificationsChildName);
 			if (notifications != null)
@@ -394,15 +398,7 @@ namespace S1StackCustomization.Phone
 				MelonLogger.Warning("S1StackCustomization: cloned icon has no 'Notifications' child; nothing to hide.");
 			}
 
-			Text? labelText = icon.transform.Find(LabelChildName)?.GetComponent<Text>();
-			if (labelText != null)
-			{
-				labelText.text = IconLabel;
-			}
-			else
-			{
-				MelonLogger.Warning("S1StackCustomization: cloned icon has no 'Label' Text component; label left unchanged.");
-			}
+			IconLabelInfo labelInfo = ResolveIconLabel(icon);
 
 			EnsureEmbeddedSprite();
 			Image? iconImage = icon.transform.Find(IconImagePath)?.GetComponent<Image>();
@@ -432,6 +428,7 @@ namespace S1StackCustomization.Phone
 			button.onClick.RemoveAllListeners();
 			_iconClickHandler = HandleIconClick;
 			button.onClick.AddListener(_iconClickHandler);
+			return labelInfo;
 		}
 
 		/// <summary>
@@ -563,13 +560,53 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// Reads the font used by the cloned icon's label so the app panel text can reuse it.
+		/// Resolves the label text component of the cloned icon with a degradation chain: legacy
+		/// UnityEngine.UI.Text on the "Label" child, TextMeshPro text on the "Label" child, legacy Text
+		/// anywhere under the icon root, then TextMeshPro anywhere under the icon root. The shipped icon
+		/// prefab's label may expose either component type, so both are searched on both runtimes. Sets
+		/// the label text on the first component found and reports the detected kind and font for the app.
 		/// </summary>
 		/// <param name="icon">The cloned icon GameObject.</param>
-		private static Font? GetIconLabelFont(GameObject icon)
+		/// <returns>
+		/// The detected label component kind and font; legacy kind with null fonts when no text component
+		/// was found anywhere (the app then degrades exactly as before, with its "no font" warning).
+		/// </returns>
+		private static IconLabelInfo ResolveIconLabel(GameObject icon)
 		{
-			Text? labelText = icon.transform.Find(LabelChildName)?.GetComponent<Text>();
-			return labelText != null ? labelText.font : null;
+			Transform? labelChild = icon.transform.Find(LabelChildName);
+
+			Text? legacyText = labelChild?.GetComponent<Text>();
+			if (legacyText != null)
+			{
+				legacyText.text = IconLabel;
+				return new IconLabelInfo(PhoneLabelTextKind.Legacy, legacyText.font, null);
+			}
+
+			S1TmpTextComponent? tmpText = labelChild?.GetComponent<S1TmpTextComponent>();
+			if (tmpText != null)
+			{
+				tmpText.text = IconLabel;
+				return new IconLabelInfo(PhoneLabelTextKind.TextMeshPro, null, tmpText.font);
+			}
+
+			legacyText = icon.GetComponentInChildren<Text>();
+			if (legacyText != null)
+			{
+				legacyText.text = IconLabel;
+				return new IconLabelInfo(PhoneLabelTextKind.Legacy, legacyText.font, null);
+			}
+
+			tmpText = icon.GetComponentInChildren<S1TmpTextComponent>();
+			if (tmpText != null)
+			{
+				tmpText.text = IconLabel;
+				return new IconLabelInfo(PhoneLabelTextKind.TextMeshPro, null, tmpText.font);
+			}
+
+			MelonLogger.Warning(
+				"S1StackCustomization: cloned icon has no label text component (searched legacy Text and TMP text on the "
+				+ $"'{LabelChildName}' child and under the icon root); label left unchanged.");
+			return new IconLabelInfo(PhoneLabelTextKind.Legacy, null, null);
 		}
 
 		/// <summary>
@@ -592,6 +629,42 @@ namespace S1StackCustomization.Phone
 			{
 				MelonLogger.Error($"S1StackCustomization: error handling Stacks app icon click: {ex}");
 			}
+		}
+
+		/// <summary>
+		/// The label text component detected on the cloned phone app icon: which component kind the
+		/// game's phone UI uses for icon labels, plus the font that component uses (null when the
+		/// component exists but carries no font, or when no text component was found).
+		/// </summary>
+		private readonly struct IconLabelInfo
+		{
+			/// <summary>
+			/// Initializes the detection result.
+			/// </summary>
+			/// <param name="kind">The detected text component kind.</param>
+			/// <param name="legacyFont">The legacy UnityEngine.Font of a legacy Text label; null for TMP or when not found.</param>
+			/// <param name="tmpFont">The TMP font asset of a TMP label; null for legacy or when not found.</param>
+			public IconLabelInfo(PhoneLabelTextKind kind, Font? legacyFont, S1TmpFontAsset? tmpFont)
+			{
+				Kind = kind;
+				LegacyFont = legacyFont;
+				TmpFont = tmpFont;
+			}
+
+			/// <summary>
+			/// The detected text component kind.
+			/// </summary>
+			public readonly PhoneLabelTextKind Kind;
+
+			/// <summary>
+			/// The legacy UnityEngine.Font used by the label, or null.
+			/// </summary>
+			public readonly Font? LegacyFont;
+
+			/// <summary>
+			/// The TMP font asset used by the label, or null.
+			/// </summary>
+			public readonly S1TmpFontAsset? TmpFont;
 		}
 	}
 }
