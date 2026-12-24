@@ -78,6 +78,11 @@ namespace S1StackCustomization
 		/// Resets the phone app injection state when the "Main" scene unloads so that
 		/// re-entering "Main" injects the Stacks app exactly once and never duplicates icons.
 		/// </summary>
+		/// <remarks>
+		/// The config catalog is deliberately not reset here: the game's item registry is a
+		/// PersistentSingleton whose item definitions survive scene changes, so the once-per-session
+		/// catalog snapshot stays valid across Menu→Main re-entry.
+		/// </remarks>
 		/// <param name="buildIndex">Build index of the unloaded scene.</param>
 		/// <param name="sceneName">Name of the unloaded scene. Only "Main" is handled.</param>
 		public override void OnSceneWasUnloaded(int buildIndex, string sceneName)
@@ -93,7 +98,9 @@ namespace S1StackCustomization
 		/// </summary>
 		/// <remarks>
 		/// Discovery runs exactly once here. The resulting list is passed to
-		/// <see cref="Utils.ItemDiscoveryUtils.CreateInitialConfig"/> so it is not scanned twice.
+		/// <see cref="Utils.ItemDiscoveryUtils.CreateInitialConfig"/> so it is not scanned twice,
+		/// and to <see cref="Config.StackConfigManager.BuildCatalog"/> so the catalog snapshot
+		/// (IDs, names, shipped game defaults) is captured before any limit mutation.
 		/// </remarks>
 		private void DiscoverAndApplyStackLimits()
 		{
@@ -106,6 +113,9 @@ namespace S1StackCustomization
 					MelonLogger.Msg("No storable items found for stack limit modification.");
 					return;
 				}
+
+				// Capture the catalog snapshot before any configured limit mutates the definitions.
+				Config.StackConfigManager.BuildCatalog(discoveredItems);
 
 				if (Config.StackConfigManager.CustomStackLimits.Count == 0)
 				{

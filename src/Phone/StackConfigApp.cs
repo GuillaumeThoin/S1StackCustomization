@@ -46,10 +46,11 @@ namespace S1StackCustomization.Phone
 	}
 
 	/// <summary>
-	/// The Stacks phone app: builds a minimal content panel under the game's AppsCanvas and
-	/// coordinates opening/closing using only public game APIs. The open/close sequence mirrors the
-	/// native <c>App&lt;T&gt;.SetOpen</c> pattern (AppsCanvas/HomeScreen visibility, phone orientation,
-	/// look offset, <c>S1Phone.ActiveApp</c> bookkeeping, and the UIScreenManager screen stack).
+	/// The Stacks phone app: builds the content panel under the game's AppsCanvas (top-anchored
+	/// chrome plus the scrollable per-item stack editor) and coordinates opening/closing using
+	/// only public game APIs. The open/close sequence mirrors the native <c>App&lt;T&gt;.SetOpen</c>
+	/// pattern (AppsCanvas/HomeScreen visibility, phone orientation, look offset, <c>S1Phone.ActiveApp</c>
+	/// bookkeeping, and the UIScreenManager screen stack).
 	/// </summary>
 	/// <remarks>
 	/// All Unity work happens on the main thread (driven by the injector's MelonCoroutines routine and
@@ -142,6 +143,51 @@ namespace S1StackCustomization.Phone
 		/// Cached exit-listener delegate (kept to allow deregistration).
 		/// </summary>
 		private GameInput.ExitDelegate? _exitDelegate;
+
+		/// <summary>
+		/// The per-item stack editor hosted inside the app content; rebuilt with every injection.
+		/// </summary>
+		private StackEditorUi? _editor;
+
+		/// <summary>
+		/// Horizontal width of the top-anchored chrome labels.
+		/// </summary>
+		private const float ChromeWidth = 700f;
+
+		/// <summary>
+		/// Top offset of the title label from the content root's top edge.
+		/// </summary>
+		private const float TitleTopOffset = -8f;
+
+		/// <summary>
+		/// Height of the title label.
+		/// </summary>
+		private const float TitleHeight = 64f;
+
+		/// <summary>
+		/// Top offset of the discovered-item count label from the content root's top edge.
+		/// </summary>
+		private const float CountTopOffset = -76f;
+
+		/// <summary>
+		/// Height of the count label.
+		/// </summary>
+		private const float CountHeight = 32f;
+
+		/// <summary>
+		/// Top offset of the hint label from the content root's top edge.
+		/// </summary>
+		private const float HintTopOffset = -112f;
+
+		/// <summary>
+		/// Height of the hint label.
+		/// </summary>
+		private const float HintHeight = 28f;
+
+		/// <summary>
+		/// Pixels the editor scroll region is inset from the content root's top edge (clears the chrome).
+		/// </summary>
+		private const float EditorTopInset = 150f;
 
 		/// <summary>
 		/// Builds the panel, subscribes to phone events, and registers the exit listener.
@@ -247,6 +293,13 @@ namespace S1StackCustomization.Phone
 					{
 						_content.SetActive(true);
 					}
+
+					// Enable gamepad navigation and axis scrolling for the editor rows now that
+					// they are active (AddScreen above ran while the content was still hidden).
+					if (_editor != null)
+					{
+						_editor.AttachToScreen(_screen);
+					}
 				}
 				else
 				{
@@ -326,6 +379,7 @@ namespace S1StackCustomization.Phone
 
 				_content = null;
 				_screen = null;
+				_editor = null;
 				_countLegacyText = null;
 				_countTmpText = null;
 				_iconSelectable = null;
@@ -488,15 +542,16 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// Builds the minimal Phase 0 content: title, discovered-item count, and hint line. The text
-		/// component type of each label matches the kind detected on the cloned icon's label.
+		/// Builds the app content: top-anchored chrome (title, discovered-item count, hint line)
+		/// and the scrollable per-item stack editor. The text component type of each chrome label
+		/// matches the kind detected on the cloned icon's label.
 		/// </summary>
 		/// <param name="parent">Content root RectTransform.</param>
 		private void BuildContent(RectTransform parent)
 		{
-			CreateText(parent, "S1Stacks_TitleLabel", "Stacks", 48, new Vector2(0f, 140f));
-			Component countComponent = CreateText(parent, "S1Stacks_CountLabel", string.Empty, 28, Vector2.zero);
-			CreateText(parent, "S1Stacks_HintLabel", "Full stack editor arrives in a later phase.", 20, new Vector2(0f, -140f));
+			Component countComponent = CreateTopAnchoredText(parent, "S1Stacks_TitleLabel", "Stacks", 48, TitleTopOffset, TitleHeight);
+			Component countLabel = CreateTopAnchoredText(parent, "S1Stacks_CountLabel", string.Empty, 22, CountTopOffset, CountHeight);
+			CreateTopAnchoredText(parent, "S1Stacks_HintLabel", "Changes save immediately.", 18, HintTopOffset, HintHeight);
 
 			if (countComponent is Text legacyCount)
 			{
@@ -506,28 +561,33 @@ namespace S1StackCustomization.Phone
 			{
 				_countTmpText = tmpCount;
 			}
+
+			_editor = new StackEditorUi(_labelKind, _font, _tmpFont);
+			_editor.Build(parent, EditorTopInset);
 		}
 
 		/// <summary>
-		/// Creates a single centered text element inside the content root, using the text component kind
-		/// detected on the cloned icon's label (legacy UnityEngine.UI.Text or TextMeshProUGUI).
+		/// Creates a top-anchored, horizontally centered text element inside the content root, using
+		/// the text component kind detected on the cloned icon's label (legacy UnityEngine.UI.Text or
+		/// TextMeshProUGUI).
 		/// </summary>
 		/// <param name="parent">Content root RectTransform.</param>
 		/// <param name="objectName">GameObject name.</param>
 		/// <param name="text">Initial text.</param>
 		/// <param name="fontSize">Font size.</param>
-		/// <param name="anchoredPosition">Position relative to the content center.</param>
+		/// <param name="topOffset">Offset of the element's top edge from the content root's top edge (negative).</param>
+		/// <param name="height">Element height.</param>
 		/// <returns>The created text component: legacy Text or TMP TextMeshProUGUI, per the detected kind.</returns>
-		private Component CreateText(RectTransform parent, string objectName, string text, int fontSize, Vector2 anchoredPosition)
+		private Component CreateTopAnchoredText(RectTransform parent, string objectName, string text, int fontSize, float topOffset, float height)
 		{
 			GameObject labelObject = new GameObject(objectName);
 			RectTransform rect = labelObject.AddComponent<RectTransform>();
 			rect.SetParent(parent, false);
-			rect.anchorMin = new Vector2(0.5f, 0.5f);
-			rect.anchorMax = new Vector2(0.5f, 0.5f);
-			rect.pivot = new Vector2(0.5f, 0.5f);
-			rect.sizeDelta = new Vector2(700f, 80f);
-			rect.anchoredPosition = anchoredPosition;
+			rect.anchorMin = new Vector2(0.5f, 1f);
+			rect.anchorMax = new Vector2(0.5f, 1f);
+			rect.pivot = new Vector2(0.5f, 1f);
+			rect.sizeDelta = new Vector2(ChromeWidth, height);
+			rect.anchoredPosition = new Vector2(0f, topOffset);
 			rect.localRotation = Quaternion.identity;
 			rect.localScale = Vector3.one;
 			labelObject.layer = parent.gameObject.layer;
@@ -561,7 +621,7 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// Refreshes the discovered-item count label from the live registry.
+		/// Refreshes the discovered-item count label from the session catalog (no registry re-scan).
 		/// </summary>
 		private void RefreshCountLabel()
 		{
@@ -574,7 +634,7 @@ namespace S1StackCustomization.Phone
 
 			try
 			{
-				int count = Utils.ItemDiscoveryUtils.DiscoverStorableItems().Count;
+				int count = Config.StackConfigManager.CatalogCount;
 				string value = $"Discovered storable items: {count}";
 				if (legacyCount != null)
 				{
