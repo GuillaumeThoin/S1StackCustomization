@@ -25,6 +25,10 @@ ogkushseed = 50
 
 Each line sets a custom stack limit for an item. The format is `item_id = stack_limit`.
 
+## Multiplayer
+
+Stack limits are applied per-client: each player's `UserData/S1StackConfig.cfg` only affects their own game session. Quantity synchronization between players is handled by the game itself (FishNet), so if players use different stack limits, stack sizes may appear inconsistent between clients. The mod does not modify save formats or any networked data.
+
 ## Building
 
 The project is a .NET Framework 4.7.2 library built with a Visual Studio solution (`.slnx`) and a project file (`.csproj`). Both the Mono and IL2CPP targets are supported.

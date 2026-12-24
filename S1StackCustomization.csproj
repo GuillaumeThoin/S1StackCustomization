@@ -110,7 +110,7 @@
 		</Reference>
 	</ItemGroup>
 	<ItemGroup>
-		<Compile Include="src\*.cs" />
+		<Compile Include="src\**\*.cs" />
 	</ItemGroup>
 	<!-- Thunderstore release packaging -->
 	<PropertyGroup>
@@ -118,10 +118,10 @@
 		<ReleaseDir>$(ReleaseRoot)\$(Configuration)\</ReleaseDir>
 		<PackageName>S1StackCustomization_$(Configuration)</PackageName>
 		<PackageVersion>$(Version)</PackageVersion>
-		<PackageVersion Condition="'$(PackageVersion)' == ''">1.0.0</PackageVersion>
-		<PackageAuthor>YourName</PackageAuthor>
+		<PackageVersion Condition="'$(PackageVersion)' == ''">1.0.1</PackageVersion>
+		<PackageAuthor>GuillaumeThoin</PackageAuthor>
 		<PackageDescription>Stack customization mod for Schedule I</PackageDescription>
-		<PackageWebsite>https://github.com/YourName/S1StackCustomization</PackageWebsite>
+		<PackageWebsite>https://github.com/GuillaumeThoin/S1StackCustomization</PackageWebsite>
 	</PropertyGroup>
 	<Target Name="PackageRelease" AfterTargets="Build" Condition="'$(Configuration)' == 'Il2Cpp' OR '$(Configuration)' == 'Mono'">
 		<!-- Clean and recreate the staging folder -->

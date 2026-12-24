@@ -25,7 +25,7 @@ namespace S1StackCustomization.Config
 		/// <summary>
 		/// Path to the UserData directory where configuration files are stored.
 		/// </summary>
-		private static readonly string UserDataPath = Path.Combine(Path.GetDirectoryName(MelonEnvironment.UserDataDirectory), "UserData");
+		private static readonly string UserDataPath = MelonEnvironment.UserDataDirectory;
 
 		/// <summary>
 		/// Full path to the configuration file in the UserData directory.
@@ -39,7 +39,8 @@ namespace S1StackCustomization.Config
 
 		/// <summary>
 		/// Loads the configuration from the UserData directory.
-		/// Creates an empty configuration file if none exists.
+		/// Creates an empty configuration file if none exists. Entries whose value is not
+		/// positive are skipped with a warning, so the game default applies to those items.
 		/// </summary>
 		public static void LoadConfig()
 		{
@@ -61,6 +62,12 @@ namespace S1StackCustomization.Config
 								var value = parts[1].Trim();
 								if (int.TryParse(value, out int limit))
 								{
+									if (limit <= 0)
+									{
+										MelonLogger.Warning($"Skipping stack limit entry for '{key}': value {limit} is not positive; the game default will be used.");
+										continue;
+									}
+
 									CustomStackLimits[key] = limit;
 								}
 							}
