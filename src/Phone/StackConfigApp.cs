@@ -152,42 +152,42 @@ namespace S1StackCustomization.Phone
 		/// <summary>
 		/// Horizontal width of the top-anchored chrome labels.
 		/// </summary>
-		private const float ChromeWidth = 700f;
+		private const float ChromeWidth = 600f;
 
 		/// <summary>
 		/// Top offset of the title label from the content root's top edge.
 		/// </summary>
-		private const float TitleTopOffset = -8f;
+		private const float TitleTopOffset = -6f;
 
 		/// <summary>
 		/// Height of the title label.
 		/// </summary>
-		private const float TitleHeight = 64f;
+		private const float TitleHeight = 52f;
 
 		/// <summary>
 		/// Top offset of the discovered-item count label from the content root's top edge.
 		/// </summary>
-		private const float CountTopOffset = -76f;
+		private const float CountTopOffset = -64f;
 
 		/// <summary>
 		/// Height of the count label.
 		/// </summary>
-		private const float CountHeight = 32f;
+		private const float CountHeight = 30f;
 
 		/// <summary>
 		/// Top offset of the hint label from the content root's top edge.
 		/// </summary>
-		private const float HintTopOffset = -112f;
+		private const float HintTopOffset = -100f;
 
 		/// <summary>
 		/// Height of the hint label.
 		/// </summary>
-		private const float HintHeight = 28f;
+		private const float HintHeight = 24f;
 
 		/// <summary>
 		/// Pixels the editor scroll region is inset from the content root's top edge (clears the chrome).
 		/// </summary>
-		private const float EditorTopInset = 150f;
+		private const float EditorTopInset = 136f;
 
 		/// <summary>
 		/// Builds the panel, subscribes to phone events, and registers the exit listener.
@@ -549,9 +549,9 @@ namespace S1StackCustomization.Phone
 		/// <param name="parent">Content root RectTransform.</param>
 		private void BuildContent(RectTransform parent)
 		{
-			Component countComponent = CreateTopAnchoredText(parent, "S1Stacks_TitleLabel", "Stacks", 48, TitleTopOffset, TitleHeight);
-			Component countLabel = CreateTopAnchoredText(parent, "S1Stacks_CountLabel", string.Empty, 22, CountTopOffset, CountHeight);
-			CreateTopAnchoredText(parent, "S1Stacks_HintLabel", "Changes save immediately.", 18, HintTopOffset, HintHeight);
+			Component countComponent = CreateTopAnchoredText(parent, "S1Stacks_TitleLabel", "Stacks", 40, TitleTopOffset, TitleHeight);
+			Component countLabel = CreateTopAnchoredText(parent, "S1Stacks_CountLabel", string.Empty, 20, CountTopOffset, CountHeight);
+			CreateTopAnchoredText(parent, "S1Stacks_HintLabel", "Changes save immediately.", 16, HintTopOffset, HintHeight);
 
 			if (countComponent is Text legacyCount)
 			{

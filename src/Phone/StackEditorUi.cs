@@ -15,17 +15,27 @@ using Il2CppScheduleOne;
 using S1TmpFontAsset = Il2CppTMPro.TMP_FontAsset;
 using S1TmpTextComponent = Il2CppTMPro.TextMeshProUGUI;
 using S1TmpTextAlignment = Il2CppTMPro.TextAlignmentOptions;
+using S1TmpInputField = Il2CppTMPro.TMP_InputField;
+// The game's typing-state gate component (ScheduleOne.Tools.InputFieldAttachment in MONO) is
+// mirrored by Il2CppInterop under the Il2CppScheduleOne.Tools namespace; it sets
+// GameInput.IsTyping while an input field is focused, matching the game's own input screens.
+using S1InputFieldAttachment = Il2CppScheduleOne.Tools.InputFieldAttachment;
 // IL2CPP: the generated UnityEngine.Events.UnityAction is a sealed class that accepts a
 // managed System.Action via an Il2CppInterop implicit conversion; method groups and lambdas
 // cannot convert to it directly, so delegate values are cached as System.Action.
 using S1UnityAction = System.Action;
+using S1UnityActionString = System.Action<string>;
 #elif MONO
 using ScheduleOne;
 using S1TmpFontAsset = TMPro.TMP_FontAsset;
 using S1TmpTextComponent = TMPro.TextMeshProUGUI;
 using S1TmpTextAlignment = TMPro.TextAlignmentOptions;
+using S1TmpInputField = TMPro.TMP_InputField;
+// The game's typing-state gate component; MONO uses the real game namespace.
+using S1InputFieldAttachment = ScheduleOne.Tools.InputFieldAttachment;
 // MONO: UnityEngine.Events.UnityAction is a real delegate.
 using S1UnityAction = UnityEngine.Events.UnityAction;
+using S1UnityActionString = UnityEngine.Events.UnityAction<string>;
 #endif
 using S1CatalogEntry = S1StackCustomization.Config.StackConfigManager.CatalogEntry;
 
@@ -33,8 +43,8 @@ namespace S1StackCustomization.Phone
 {
 	/// <summary>
 	/// Builds the scrollable per-item stack limit editor inside the Stacks phone app content
-	/// root: one row per catalog item (name + ID, current limit, "−"/"+" steppers, Reset),
-	/// sorted alphabetically by item name. Every committed change saves immediately through
+	/// root: one row per catalog item (name + ID, editable numeric limit input, "−"/"+" steppers,
+	/// Reset), sorted alphabetically by item name. Every committed change saves immediately through
 	/// <see cref="Config.StackConfigManager"/>.
 	/// </summary>
 	/// <remarks>
@@ -42,7 +52,10 @@ namespace S1StackCustomization.Phone
 	/// (no layout groups), so the row width follows the viewport and the layout degrades by
 	/// shrinking the name column on narrow canvases. Mouse clicks use <see cref="Button.onClick"/>;
 	/// gamepad navigation uses the game's own <see cref="UIContentPanel"/>/<see cref="UISelectable"/>
-	/// pattern (the same runtime AddComponent pattern the game uses in its management UI).
+	/// pattern (the same runtime AddComponent pattern the game uses in its management UI). The
+	/// game's <see cref="UISelectable"/>/<see cref="UITrigger"/> UnityEvent fields are plain,
+	/// never-initialized fields on runtime-added components, so they are initialized defensively
+	/// before any listener is added (see <see cref="CreateButton"/>).
 	/// </remarks>
 	public sealed class StackEditorUi
 	{
@@ -77,9 +90,14 @@ namespace S1StackCustomization.Phone
 		private const string RowNameLabelName = "S1Stacks_RowNameLabel";
 
 		/// <summary>
-		/// Name of the row limit label GameObject.
+		/// Name of each row editable numeric limit input GameObject.
 		/// </summary>
-		private const string RowLimitLabelName = "S1Stacks_RowLimitLabel";
+		private const string RowInputName = "S1Stacks_RowInput";
+
+		/// <summary>
+		/// Name of each row input field's text child GameObject.
+		/// </summary>
+		private const string RowInputTextName = "S1Stacks_RowInputText";
 
 		/// <summary>
 		/// Height of a single row in pixels.
@@ -117,9 +135,14 @@ namespace S1StackCustomization.Phone
 		private const float ButtonRightInset = 8f;
 
 		/// <summary>
-		/// Width of the row limit label region in pixels.
+		/// Width of the row editable numeric limit input region in pixels.
 		/// </summary>
-		private const float LimitLabelWidth = 120f;
+		private const float InputFieldWidth = 132f;
+
+		/// <summary>
+		/// Maximum number of characters accepted by the row limit input fields.
+		/// </summary>
+		private const int InputCharacterLimit = 6;
 
 		/// <summary>
 		/// Left inset of the row name/ID label region.
@@ -150,6 +173,12 @@ namespace S1StackCustomization.Phone
 		/// Background color of the stepper/reset buttons.
 		/// </summary>
 		private static readonly Color ButtonBackgroundColor = new Color(0.24f, 0.24f, 0.28f, 1f);
+
+		/// <summary>
+		/// Background color of the row limit input fields (slightly lighter than the row so the
+		/// editable value reads as an input).
+		/// </summary>
+		private static readonly Color RowInputBackgroundColor = new Color(0.21f, 0.21f, 0.25f, 1f);
 
 		/// <summary>
 		/// The text component kind detected on the cloned icon's label; drives the component type built for row text.
@@ -340,7 +369,8 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// Builds one row: name/ID label, limit label, "−"/"+" steppers, and a Reset button.
+		/// Builds one row: name/ID label, editable numeric limit input field, "−"/"+" steppers,
+		/// and a Reset button.
 		/// </summary>
 		/// <param name="entry">The catalog entry to represent.</param>
 		/// <param name="index">Zero-based row index (top to bottom).</param>
@@ -362,7 +392,10 @@ namespace S1StackCustomization.Phone
 
 			Image rowBackground = rowObject.AddComponent<Image>();
 			rowBackground.color = RowBackgroundColor;
-			rowBackground.raycastTarget = false;
+			// Raycast target enabled so wheel/drag scrolling works over row middles: the event
+			// system bubbles drag/scroll events from the hit graphic up the transform chain to the
+			// ScrollRect on the scroll object. Buttons are later siblings and still receive clicks.
+			rowBackground.raycastTarget = true;
 			row.RowBackground = rowBackground;
 
 			// Cached delegate values keep the IL2CPP UnityAction wrappers (and their managed
@@ -372,15 +405,18 @@ namespace S1StackCustomization.Phone
 			row.ResetHandler = () => HandleActivation(row, EditorAction.Reset);
 			row.SelectedHandler = () => SetRowHighlight(row, true);
 			row.DeselectedHandler = () => SetRowHighlight(row, false);
+			row.InputCommitHandler = value => HandleInputCommit(row, value);
 
-			Component limitText = CreateRowText(rowRect, RowLimitLabelName, FormatLimitLabel(GetRowLimit(row)), RowFontSize, TextAnchor.MiddleRight, S1TmpTextAlignment.Right);
-			RectTransform limitRect = (RectTransform)limitText.transform;
-			limitRect.anchorMin = new Vector2(1f, 0f);
-			limitRect.anchorMax = new Vector2(1f, 1f);
-			limitRect.pivot = new Vector2(1f, 0.5f);
-			limitRect.sizeDelta = new Vector2(LimitLabelWidth, 0f);
-			limitRect.anchoredPosition = new Vector2(-(ButtonClusterWidth + ButtonGap), 0f);
-			row.LimitText = limitText;
+			Component limitInput = CreateRowInputField(rowRect, RowInputName, GetRowLimit(row).ToString(), row.InputCommitHandler);
+			RectTransform inputRect = (RectTransform)limitInput.transform;
+			inputRect.anchorMin = new Vector2(1f, 0.5f);
+			inputRect.anchorMax = new Vector2(1f, 0.5f);
+			inputRect.pivot = new Vector2(1f, 0.5f);
+			inputRect.sizeDelta = new Vector2(InputFieldWidth, ButtonHeight);
+			inputRect.anchoredPosition = new Vector2(-(ButtonClusterWidth + ButtonGap), 0f);
+			inputRect.localRotation = Quaternion.identity;
+			inputRect.localScale = Vector3.one;
+			row.LimitInput = limitInput;
 
 			Component nameText = CreateRowText(rowRect, RowNameLabelName, FormatNameLabel(entry), RowFontSize, TextAnchor.MiddleLeft, S1TmpTextAlignment.Left);
 			RectTransform nameRect = (RectTransform)nameText.transform;
@@ -388,7 +424,7 @@ namespace S1StackCustomization.Phone
 			nameRect.anchorMax = new Vector2(1f, 1f);
 			nameRect.pivot = new Vector2(0.5f, 0.5f);
 			nameRect.offsetMin = new Vector2(NameLeftInset, LabelVerticalInset);
-			nameRect.offsetMax = new Vector2(-(ButtonClusterWidth + ButtonGap + LimitLabelWidth + 8f), -LabelVerticalInset);
+			nameRect.offsetMax = new Vector2(-(ButtonClusterWidth + ButtonGap + InputFieldWidth + 8f), -LabelVerticalInset);
 			nameRect.localRotation = Quaternion.identity;
 			nameRect.localScale = Vector3.one;
 
@@ -440,6 +476,25 @@ namespace S1StackCustomization.Phone
 			// UISelectable derives from UITrigger, which requires a UnityEngine.UI.Selectable on
 			// the same GameObject; the Button added above satisfies that requirement.
 			UISelectable selectable = buttonObject.AddComponent<UISelectable>();
+
+			// The game's UISelectable/UITrigger UnityEvent fields are plain, never-initialized
+			// fields (neither Awake assigns them), so runtime-added components carry null events
+			// on both runtimes; initialize them before adding any listener.
+			if (selectable.OnTrigger == null)
+			{
+				selectable.OnTrigger = new UnityEngine.Events.UnityEvent();
+			}
+
+			if (selectable.OnSelected == null)
+			{
+				selectable.OnSelected = new UnityEngine.Events.UnityEvent();
+			}
+
+			if (selectable.OnDeselected == null)
+			{
+				selectable.OnDeselected = new UnityEngine.Events.UnityEvent();
+			}
+
 			if (_contentPanel != null)
 			{
 				_contentPanel.AddSelectable(selectable);
@@ -486,6 +541,152 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
+		/// Builds one row's editable numeric limit input field (TMP_InputField or legacy
+		/// UnityEngine.UI.InputField, per the detected label kind) with its text child component,
+		/// integer content type, small character limit, commit listeners (onSubmit + onEndEdit),
+		/// and the game's <c>InputFieldAttachment</c> typing-state gate (so exit keys do not
+		/// close the app while the field is focused, matching the game's own input screens).
+		/// </summary>
+		/// <param name="rowRect">The row RectTransform to parent into.</param>
+		/// <param name="objectName">GameObject name.</param>
+		/// <param name="initialText">Initial field text (the current effective limit).</param>
+		/// <param name="handler">The commit handler invoked with the field text on submit/end-edit.</param>
+		/// <returns>The created input component: legacy InputField or TMP_InputField, per the detected kind.</returns>
+		private Component CreateRowInputField(RectTransform rowRect, string objectName, string initialText, S1UnityActionString handler)
+		{
+			GameObject inputObject = new GameObject(objectName);
+			RectTransform rect = inputObject.AddComponent<RectTransform>();
+			rect.SetParent(rowRect, false);
+			inputObject.layer = _parentLayer;
+
+			Image background = inputObject.AddComponent<Image>();
+			background.color = RowInputBackgroundColor;
+
+			Component inputComponent;
+			if (_labelKind == PhoneLabelTextKind.TextMeshPro)
+			{
+				S1TmpInputField tmpInput = inputObject.AddComponent<S1TmpInputField>();
+				tmpInput.contentType = S1TmpInputField.ContentType.IntegerNumber;
+				tmpInput.characterLimit = InputCharacterLimit;
+				tmpInput.textComponent = (S1TmpTextComponent)CreateInputTextChild(inputObject.transform, RowInputTextName);
+				tmpInput.SetTextWithoutNotify(initialText);
+				inputComponent = tmpInput;
+			}
+			else
+			{
+				InputField legacyInput = inputObject.AddComponent<InputField>();
+				legacyInput.contentType = InputField.ContentType.IntegerNumber;
+				legacyInput.characterLimit = InputCharacterLimit;
+				legacyInput.textComponent = (Text)CreateInputTextChild(inputObject.transform, RowInputTextName);
+				legacyInput.SetTextWithoutNotify(initialText);
+				inputComponent = legacyInput;
+			}
+
+			AddInputCommitListeners(inputComponent, handler);
+
+			// Typing-state parity with the game's own input screens: the game gates exit-key
+			// dispatch on GameInput.IsTyping, and its input fields carry this component, which
+			// self-wires in Awake via GetComponent on this GameObject (so the input component
+			// above must exist first). It sets GameInput.IsTyping while focused (non-gamepad
+			// devices only) and clears it on end-edit/disable/destroy, so Escape while typing
+			// does not close the Stacks app mid-edit, matching the game's behavior.
+			inputObject.AddComponent<S1InputFieldAttachment>();
+
+			return inputComponent;
+		}
+
+		/// <summary>
+		/// Wires the commit listeners (onSubmit + onEndEdit) on a row limit input field,
+		/// initializing the event fields defensively first: the referenced uGUI/TMPro assemblies
+		/// initialize their events in the component constructor, but runtime-added components may
+		/// differ per runtime, and assigning a fresh event is safe either way.
+		/// </summary>
+		/// <param name="input">The input component created by <see cref="CreateRowInputField"/>.</param>
+		/// <param name="handler">The commit handler invoked with the field text.</param>
+		private static void AddInputCommitListeners(Component input, S1UnityActionString handler)
+		{
+			if (input is InputField legacyInput)
+			{
+				if (legacyInput.onSubmit == null)
+				{
+					legacyInput.onSubmit = new InputField.SubmitEvent();
+				}
+
+				if (legacyInput.onEndEdit == null)
+				{
+					legacyInput.onEndEdit = new InputField.EndEditEvent();
+				}
+
+				legacyInput.onSubmit.AddListener(handler);
+				legacyInput.onEndEdit.AddListener(handler);
+			}
+			else if (input is S1TmpInputField tmpInput)
+			{
+				if (tmpInput.onSubmit == null)
+				{
+					tmpInput.onSubmit = new S1TmpInputField.SubmitEvent();
+				}
+
+				if (tmpInput.onEndEdit == null)
+				{
+					tmpInput.onEndEdit = new S1TmpInputField.SubmitEvent();
+				}
+
+				tmpInput.onSubmit.AddListener(handler);
+				tmpInput.onEndEdit.AddListener(handler);
+			}
+		}
+
+		/// <summary>
+		/// Creates the text child component that renders an input field's value (legacy Text or TMP
+		/// TextMeshProUGUI, per the detected label kind), using the font reused from the cloned
+		/// icon's label. The input field components carry no font/fontSize of their own; they render
+		/// through their assigned text component.
+		/// </summary>
+		/// <param name="parent">Parent transform (the input field GameObject's transform).</param>
+		/// <param name="objectName">GameObject name.</param>
+		/// <returns>The created text component: legacy Text or TMP TextMeshProUGUI, per the detected kind.</returns>
+		private Component CreateInputTextChild(Transform parent, string objectName)
+		{
+			GameObject textObject = new GameObject(objectName);
+			RectTransform rect = textObject.AddComponent<RectTransform>();
+			rect.SetParent(parent, false);
+			rect.anchorMin = Vector2.zero;
+			rect.anchorMax = Vector2.one;
+			rect.pivot = new Vector2(0.5f, 0.5f);
+			rect.offsetMin = Vector2.zero;
+			rect.offsetMax = Vector2.zero;
+			textObject.layer = _parentLayer;
+
+			if (_labelKind == PhoneLabelTextKind.TextMeshPro)
+			{
+				S1TmpTextComponent tmpText = textObject.AddComponent<S1TmpTextComponent>();
+				tmpText.alignment = S1TmpTextAlignment.Center;
+				tmpText.color = Color.white;
+				tmpText.fontSize = RowFontSize;
+				if (_tmpFont != null)
+				{
+					tmpText.font = _tmpFont;
+				}
+
+				return tmpText;
+			}
+
+			Text legacyText = textObject.AddComponent<Text>();
+			legacyText.alignment = TextAnchor.MiddleCenter;
+			legacyText.color = Color.white;
+			legacyText.fontSize = RowFontSize;
+			legacyText.horizontalOverflow = HorizontalWrapMode.Overflow;
+			legacyText.verticalOverflow = VerticalWrapMode.Truncate;
+			if (_legacyFont != null)
+			{
+				legacyText.font = _legacyFont;
+			}
+
+			return legacyText;
+		}
+
+		/// <summary>
 		/// Commits a row activation: guards against duplicate same-frame dispatch (Button.onClick
 		/// and UISelectable.OnTrigger can both fire for one physical press), applies the change
 		/// through the config manager, and refreshes the row's limit label.
@@ -526,6 +727,40 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
+		/// Commits a typed value from a row limit input field (onSubmit or onEndEdit): parses the
+		/// field text, requires at least 1, and commits through the config manager (save-on-change,
+		/// live-apply). Redundant saves are skipped when the parsed value equals the current
+		/// effective limit; invalid or empty input reverts the field text to the current effective
+		/// value so the UI never shows an invalid state.
+		/// </summary>
+		/// <param name="row">The owning row context.</param>
+		/// <param name="value">The field text submitted by the input field.</param>
+		private void HandleInputCommit(EditorRow row, string value)
+		{
+			try
+			{
+				int current = GetRowLimit(row);
+				if (int.TryParse(value, out int parsed) && parsed >= 1)
+				{
+					if (parsed != current)
+					{
+						Config.StackConfigManager.SetStackLimit(row.ItemId, parsed);
+					}
+
+					SetInputText(row.LimitInput, GetRowLimit(row).ToString());
+				}
+				else
+				{
+					SetInputText(row.LimitInput, current.ToString());
+				}
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error committing the typed stack limit for '{row.ItemId}': {ex}");
+			}
+		}
+
+		/// <summary>
 		/// Tints the row background while one of its buttons is gamepad-selected.
 		/// </summary>
 		/// <param name="row">The owning row context.</param>
@@ -546,18 +781,19 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// Refreshes the row's limit label from the live configuration state.
+		/// Refreshes the row's limit input field text from the live configuration state, without
+		/// re-triggering its commit events.
 		/// </summary>
 		/// <param name="row">The owning row context.</param>
 		private void RefreshRowLimitLabel(EditorRow row)
 		{
 			try
 			{
-				SetText(row.LimitText, FormatLimitLabel(GetRowLimit(row)));
+				SetInputText(row.LimitInput, GetRowLimit(row).ToString());
 			}
 			catch (Exception ex)
 			{
-				MelonLogger.Error($"S1StackCustomization: error refreshing the limit label for '{row.ItemId}': {ex}");
+				MelonLogger.Error($"S1StackCustomization: error refreshing the limit input for '{row.ItemId}': {ex}");
 			}
 		}
 
@@ -605,16 +841,6 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// Formats the row's limit label text.
-		/// </summary>
-		/// <param name="limit">The current stack limit.</param>
-		/// <returns>The formatted label text.</returns>
-		private static string FormatLimitLabel(int limit)
-		{
-			return $"Limit: {limit}";
-		}
-
-		/// <summary>
 		/// Sets the text of a row text component created by <see cref="CreateRowText"/>.
 		/// </summary>
 		/// <param name="component">The text component (legacy Text or TMP TextMeshProUGUI); null-safe.</param>
@@ -628,6 +854,25 @@ namespace S1StackCustomization.Phone
 			else if (component is S1TmpTextComponent tmpText)
 			{
 				tmpText.text = value;
+			}
+		}
+
+		/// <summary>
+		/// Sets the text of a row limit input field created by <see cref="CreateRowInputField"/>
+		/// without re-triggering its commit events (the game's SetTextWithoutNotify idiom, as used
+		/// by AmountSelector/LaunderingInterface).
+		/// </summary>
+		/// <param name="component">The input component (legacy InputField or TMP_InputField); null-safe.</param>
+		/// <param name="value">The new field text.</param>
+		private static void SetInputText(Component? component, string value)
+		{
+			if (component is InputField legacyInput)
+			{
+				legacyInput.SetTextWithoutNotify(value);
+			}
+			else if (component is S1TmpInputField tmpInput)
+			{
+				tmpInput.SetTextWithoutNotify(value);
 			}
 		}
 
@@ -698,7 +943,7 @@ namespace S1StackCustomization.Phone
 
 		/// <summary>
 		/// The per-row state: item ID, cached delegate values, gamepad highlight state, and the
-		/// live limit label component.
+		/// editable numeric limit input component.
 		/// </summary>
 		private sealed class EditorRow
 		{
@@ -743,14 +988,19 @@ namespace S1StackCustomization.Phone
 			public S1UnityAction? DeselectedHandler;
 
 			/// <summary>
+			/// Cached input commit delegate (kept alive for the row's lifetime).
+			/// </summary>
+			public S1UnityActionString? InputCommitHandler;
+
+			/// <summary>
 			/// Frame count of the last committed activation (duplicate-dispatch guard).
 			/// </summary>
 			public int LastActivationFrame;
 
 			/// <summary>
-			/// The row's limit label component (legacy Text or TMP TextMeshProUGUI).
+			/// The row's editable numeric limit input component (legacy InputField or TMP_InputField).
 			/// </summary>
-			public Component? LimitText;
+			public Component? LimitInput;
 
 			/// <summary>
 			/// The row background image (gamepad selection highlight target).
