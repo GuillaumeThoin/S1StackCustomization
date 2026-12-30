@@ -312,6 +312,7 @@ namespace S1StackCustomization.Phone
 
 				_sections.Clear();
 				List<CategorySection> sections = GroupSections(entries);
+				_sections.AddRange(sections);
 
 				BuildScrollStructure(rootRect, sections.Count);
 				int rowIndex = 0;
