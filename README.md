@@ -6,11 +6,11 @@ A Schedule I mod that allows customizing item stack limits for all storable item
 
 This mod discovers all storable items at runtime and lets players set custom stack sizes per item through a configuration file. The mod automatically creates an initial configuration with default values, which can then be manually edited to customize stack limits.
 
-As of version 1.1.0, the mod also adds a "Stacks" app to the in-game phone (Main scene): a scrollable list of all discovered storable items where each item's stack limit can be edited with +/- steppers, typed directly, or reset to the game default. Changes save immediately to the configuration file and apply live.
+As of version 1.2.0, the mod also adds a "Stacks" app to the in-game phone (Main scene): items are grouped into foldable sections by the game's own item categories (e.g. Clothing, Agriculture), and within a section each item's stack limit can be edited with +/- steppers, typed directly, or reset to the game default. Changes save immediately to the configuration file and apply live. Item and category names follow the game's language settings.
 
 ## Compatibility
 
-Verified against Schedule I **0.4.9f5** with MelonLoader **v0.7.5**, on both the Mono and IL2CPP runtimes. The in-game phone app and the configuration file format are unchanged between 1.0.1 and 1.1.0 apart from the new Stacks phone app; existing `UserData/S1StackConfig.cfg` files remain valid.
+Verified against Schedule I **0.4.9f5** with MelonLoader **v0.7.5**, on both the Mono and IL2CPP runtimes. The configuration file format is unchanged between 1.0.1 and 1.2.0; existing `UserData/S1StackConfig.cfg` files remain valid. The "Stacks" phone app was introduced in 1.1.0 and refined in 1.2.0 (foldable category sections, solid app background).
 
 ## Installation
 

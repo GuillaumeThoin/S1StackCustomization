@@ -159,7 +159,7 @@
 		<ReleaseDir>$(ReleaseRoot)\$(Configuration)\</ReleaseDir>
 		<PackageName>S1StackCustomization_$(Configuration)</PackageName>
 		<PackageVersion>$(Version)</PackageVersion>
-		<PackageVersion Condition="'$(PackageVersion)' == ''">1.1.0</PackageVersion>
+		<PackageVersion Condition="'$(PackageVersion)' == ''">1.2.0</PackageVersion>
 		<PackageAuthor>GuillaumeThoin</PackageAuthor>
 		<PackageDescription>Stack customization mod for Schedule I</PackageDescription>
 		<PackageWebsite>https://github.com/GuillaumeThoin/S1StackCustomization</PackageWebsite>

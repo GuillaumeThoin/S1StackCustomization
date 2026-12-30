@@ -13,7 +13,7 @@ using MelonLoader;
 	using ScheduleOne.Core.Items.Framework;
 #endif
 
-[assembly: MelonInfo(typeof(S1StackCustomization.S1StackCustomization), "S1StackCustomization", "1.1.0", "GTx")]
+[assembly: MelonInfo(typeof(S1StackCustomization.S1StackCustomization), "S1StackCustomization", "1.2.0", "GTx")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 
 namespace S1StackCustomization
