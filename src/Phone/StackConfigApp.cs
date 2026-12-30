@@ -69,6 +69,11 @@ namespace S1StackCustomization.Phone
 		private const string ContentObjectName = "S1Stacks_AppContent";
 
 		/// <summary>
+		/// Name of the solid backdrop GameObject covering the app content area.
+		/// </summary>
+		private const string BackdropObjectName = "S1Stacks_Background";
+
+		/// <summary>
 		/// Phone look-offset multiplier while a horizontal app is open (native apps use 0.6).
 		/// </summary>
 		private const float HorizontalLookOffsetMultiplier = 0.6f;
@@ -188,6 +193,11 @@ namespace S1StackCustomization.Phone
 		/// Pixels the editor scroll region is inset from the content root's top edge (clears the chrome).
 		/// </summary>
 		private const float EditorTopInset = 136f;
+
+		/// <summary>
+		/// Solid (alpha 1) background color of the app content area; hides the game world while the app is open.
+		/// </summary>
+		private static readonly Color AppBackgroundColor = new Color(0.08f, 0.08f, 0.10f, 1f);
 
 		/// <summary>
 		/// Builds the panel, subscribes to phone events, and registers the exit listener.
@@ -534,6 +544,17 @@ namespace S1StackCustomization.Phone
 			contentRect.SetParent(panel.transform, false);
 			ConfigureFullStretch(contentRect);
 			_content = content;
+
+			// Solid, non-interactive backdrop so the game world never shows through the app while
+			// it is open; first child of the content root, so it renders behind chrome and editor.
+			GameObject backdrop = new GameObject(BackdropObjectName);
+			RectTransform backdropRect = backdrop.AddComponent<RectTransform>();
+			backdropRect.SetParent(contentRect, false);
+			ConfigureFullStretch(backdropRect);
+			backdrop.layer = content.layer;
+			Image backdropImage = backdrop.AddComponent<Image>();
+			backdropImage.color = AppBackgroundColor;
+			backdropImage.raycastTarget = false;
 
 			BuildContent(contentRect);
 
