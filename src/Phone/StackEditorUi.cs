@@ -1,5 +1,6 @@
 // File: src/Phone/StackEditorUi.cs
-// Purpose: Scrollable per-item stack limit editor shown inside the Stacks phone app
+// Purpose: Scrollable per-item stack limit editor with foldable item-category sections, shown
+// inside the Stacks phone app
 // Author: GTx
 
 #nullable enable
@@ -20,6 +21,9 @@ using S1TmpInputField = Il2CppTMPro.TMP_InputField;
 // mirrored by Il2CppInterop under the Il2CppScheduleOne.Tools namespace; it sets
 // GameInput.IsTyping while an input field is focused, matching the game's own input screens.
 using S1InputFieldAttachment = Il2CppScheduleOne.Tools.InputFieldAttachment;
+// The game's item category enum; the Il2CppInterop mirror namespace mirrors the game namespace
+// (same first-segment prefixing as Il2CppScheduleOne itself).
+using S1EItemCategory = Il2CppScheduleOne.Core.Items.Framework.EItemCategory;
 // IL2CPP: the generated UnityEngine.Events.UnityAction is a sealed class that accepts a
 // managed System.Action via an Il2CppInterop implicit conversion; method groups and lambdas
 // cannot convert to it directly, so delegate values are cached as System.Action.
@@ -33,6 +37,8 @@ using S1TmpTextAlignment = TMPro.TextAlignmentOptions;
 using S1TmpInputField = TMPro.TMP_InputField;
 // The game's typing-state gate component; MONO uses the real game namespace.
 using S1InputFieldAttachment = ScheduleOne.Tools.InputFieldAttachment;
+// The game's item category enum; MONO uses the real game namespace.
+using S1EItemCategory = ScheduleOne.Core.Items.Framework.EItemCategory;
 // MONO: UnityEngine.Events.UnityAction is a real delegate.
 using S1UnityAction = UnityEngine.Events.UnityAction;
 using S1UnityActionString = UnityEngine.Events.UnityAction<string>;
@@ -44,8 +50,9 @@ namespace S1StackCustomization.Phone
 	/// <summary>
 	/// Builds the scrollable per-item stack limit editor inside the Stacks phone app content
 	/// root: one row per catalog item (name + ID, editable numeric limit input, "−"/"+" steppers,
-	/// Reset), sorted alphabetically by item name. Every committed change saves immediately through
-	/// <see cref="Config.StackConfigManager"/>.
+	/// Reset), grouped into foldable category sections sorted alphabetically by display label;
+	/// rows within a section keep the alphabetical item-name order. Every committed change saves
+	/// immediately through <see cref="Config.StackConfigManager"/>.
 	/// </summary>
 	/// <remarks>
 	/// All Unity work happens on the main thread. Rows are positioned manually with anchors
@@ -55,7 +62,10 @@ namespace S1StackCustomization.Phone
 	/// pattern (the same runtime AddComponent pattern the game uses in its management UI). The
 	/// game's <see cref="UISelectable"/>/<see cref="UITrigger"/> UnityEvent fields are plain,
 	/// never-initialized fields on runtime-added components, so they are initialized defensively
-	/// before any listener is added (see <see cref="CreateButton"/>).
+	/// before any listener is added (see <see cref="CreateButton"/>). Category sections start
+	/// collapsed; toggling a header flips its rows' active state and relayouts the content
+	/// (inactive rows are skipped by raycasts and gamepad navigation, which filters candidates
+	/// on isActiveAndEnabled).
 	/// </remarks>
 	public sealed class StackEditorUi
 	{
@@ -98,6 +108,16 @@ namespace S1StackCustomization.Phone
 		/// Name of each row input field's text child GameObject.
 		/// </summary>
 		private const string RowInputTextName = "S1Stacks_RowInputText";
+
+		/// <summary>
+		/// Name of each category section header GameObject.
+		/// </summary>
+		private const string CategoryHeaderName = "S1Stacks_CategoryHeader";
+
+		/// <summary>
+		/// Name of each category header's text label GameObject.
+		/// </summary>
+		private const string CategoryHeaderLabelName = "S1Stacks_CategoryHeaderLabel";
 
 		/// <summary>
 		/// Height of a single row in pixels.
@@ -181,6 +201,12 @@ namespace S1StackCustomization.Phone
 		private static readonly Color RowInputBackgroundColor = new Color(0.21f, 0.21f, 0.25f, 1f);
 
 		/// <summary>
+		/// Background color of a category section header (distinct blue-tinted shade so headers
+		/// read as group titles; the gamepad selection highlight reuses <see cref="RowHighlightColor"/>).
+		/// </summary>
+		private static readonly Color CategoryHeaderBackgroundColor = new Color(0.16f, 0.18f, 0.24f, 0.92f);
+
+		/// <summary>
 		/// The text component kind detected on the cloned icon's label; drives the component type built for row text.
 		/// </summary>
 		private readonly PhoneLabelTextKind _labelKind;
@@ -209,6 +235,12 @@ namespace S1StackCustomization.Phone
 		/// The scroll content transform that parents the rows.
 		/// </summary>
 		private RectTransform? _scrollContent;
+
+		/// <summary>
+		/// The category sections in display order (sorted alphabetically by display label); each
+		/// section owns its header and rows. All sections start collapsed on every build.
+		/// </summary>
+		private readonly List<CategorySection> _sections = new List<CategorySection>();
 
 		/// <summary>
 		/// Layer used by every GameObject created here (propagated from the app content root).
@@ -278,13 +310,23 @@ namespace S1StackCustomization.Phone
 					return;
 				}
 
-				BuildScrollStructure(rootRect, entries.Count);
-				for (int i = 0; i < entries.Count; i++)
+				_sections.Clear();
+				List<CategorySection> sections = GroupSections(entries);
+
+				BuildScrollStructure(rootRect, sections.Count);
+				int rowIndex = 0;
+				foreach (CategorySection section in sections)
 				{
-					BuildRow(entries[i], i);
+					BuildCategoryHeader(section);
+					foreach (S1CatalogEntry entry in section.Entries)
+					{
+						section.Rows.Add(BuildRow(entry, rowIndex));
+						rowIndex++;
+					}
 				}
 
-				MelonLogger.Msg($"S1StackCustomization: stack editor built with {entries.Count} item rows.");
+				RelayoutContent();
+				MelonLogger.Msg($"S1StackCustomization: stack editor built with {entries.Count} item rows in {sections.Count} category sections.");
 			}
 			catch (Exception ex)
 			{
@@ -331,11 +373,68 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
+		/// Groups the alphabetically sorted catalog entries into category sections: one section per
+		/// distinct game category present in the catalog, labeled with the game's localized category
+		/// name and sorted alphabetically by display label (case-insensitive). Entries within a
+		/// section keep their alphabetical order. The section set is derived from the catalog data
+		/// itself (never from hardcoded enum members), so game versions that add or change categories
+		/// are handled without code changes.
+		/// </summary>
+		/// <param name="entries">The alphabetically sorted catalog entries.</param>
+		/// <returns>The category sections in display order.</returns>
+		private static List<CategorySection> GroupSections(List<S1CatalogEntry> entries)
+		{
+			Dictionary<S1EItemCategory, List<S1CatalogEntry>> groups = new Dictionary<S1EItemCategory, List<S1CatalogEntry>>();
+			foreach (S1CatalogEntry entry in entries)
+			{
+				if (!groups.ContainsKey(entry.Category))
+				{
+					groups.Add(entry.Category, new List<S1CatalogEntry>());
+				}
+
+				groups[entry.Category].Add(entry);
+			}
+
+			List<CategorySection> sections = new List<CategorySection>(groups.Count);
+			foreach (KeyValuePair<S1EItemCategory, List<S1CatalogEntry>> group in groups)
+			{
+				sections.Add(new CategorySection(group.Key, GetCategoryLabel(group.Key), group.Value));
+			}
+
+			sections.Sort(CompareSectionsByLabel);
+			return sections;
+		}
+
+		/// <summary>
+		/// Compares two category sections alphabetically by display label (case-insensitive).
+		/// </summary>
+		/// <param name="a">First section.</param>
+		/// <param name="b">Second section.</param>
+		/// <returns>Negative, zero, or positive per <see cref="string.Compare(string, string, StringComparison)"/>.</returns>
+		private static int CompareSectionsByLabel(CategorySection a, CategorySection b)
+		{
+			return string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase);
+		}
+
+		/// <summary>
+		/// Gets the display label for a category: the game's localized category name
+		/// (<see cref="Registry.GetLocalizedCategoryName"/>), falling back to the enum member name
+		/// when the lookup yields nothing.
+		/// </summary>
+		/// <param name="category">The game item category.</param>
+		/// <returns>The display label.</returns>
+		private static string GetCategoryLabel(S1EItemCategory category)
+		{
+			string label = Registry.GetLocalizedCategoryName(category);
+			return string.IsNullOrWhiteSpace(label) ? category.ToString() : label;
+		}
+
+		/// <summary>
 		/// Builds the scroll rect, masked viewport, and content container for the rows.
 		/// </summary>
 		/// <param name="editorRoot">The editor root RectTransform.</param>
-		/// <param name="rowCount">Number of rows to fit into the content height.</param>
-		private void BuildScrollStructure(RectTransform editorRoot, int rowCount)
+		/// <param name="initialVisibleCount">Number of initially visible elements (the category headers; all sections start collapsed).</param>
+		private void BuildScrollStructure(RectTransform editorRoot, int initialVisibleCount)
 		{
 			GameObject scrollObject = new GameObject(ScrollRectName);
 			RectTransform scrollRectTransform = scrollObject.AddComponent<RectTransform>();
@@ -360,7 +459,7 @@ namespace S1StackCustomization.Phone
 			contentRect.anchorMin = new Vector2(0f, 1f);
 			contentRect.anchorMax = new Vector2(1f, 1f);
 			contentRect.pivot = new Vector2(0.5f, 1f);
-			contentRect.sizeDelta = new Vector2(0f, rowCount * RowPitch);
+			contentRect.sizeDelta = new Vector2(0f, initialVisibleCount * RowPitch);
 			contentRect.localRotation = Quaternion.identity;
 			contentRect.localScale = Vector3.one;
 			contentObject.layer = _parentLayer;
@@ -370,13 +469,20 @@ namespace S1StackCustomization.Phone
 
 		/// <summary>
 		/// Builds one row: name/ID label, editable numeric limit input field, "−"/"+" steppers,
-		/// and a Reset button.
+		/// and a Reset button. Rows are created inactive (sections start collapsed), so their
+		/// components Awake and become navigable only when the section is expanded.
 		/// </summary>
 		/// <param name="entry">The catalog entry to represent.</param>
-		/// <param name="index">Zero-based row index (top to bottom).</param>
-		private void BuildRow(S1CatalogEntry entry, int index)
+		/// <param name="index">Zero-based row index (top to bottom) used for the initial position;
+		/// <see cref="RelayoutContent"/> is the layout source of truth after the build.</param>
+		/// <returns>The row context (added to its section's row list by the caller).</returns>
+		private EditorRow BuildRow(S1CatalogEntry entry, int index)
 		{
 			GameObject rowObject = new GameObject(RowName);
+			// Sections start collapsed: rows are created inactive so the event system's raycasts
+			// and the game's gamepad navigation (which filters candidates on isActiveAndEnabled)
+			// skip them until the section is expanded.
+			rowObject.SetActive(false);
 			RectTransform rowRect = rowObject.AddComponent<RectTransform>();
 			rowRect.SetParent(_scrollContent, false);
 			rowRect.anchorMin = new Vector2(0f, 1f);
@@ -389,6 +495,7 @@ namespace S1StackCustomization.Phone
 			rowObject.layer = _parentLayer;
 
 			EditorRow row = new EditorRow(entry.ItemId);
+			row.RowRect = rowRect;
 
 			Image rowBackground = rowObject.AddComponent<Image>();
 			rowBackground.color = RowBackgroundColor;
@@ -435,6 +542,148 @@ namespace S1StackCustomization.Phone
 			WireSelectionHighlight(minusSelectable, row);
 			WireSelectionHighlight(plusSelectable, row);
 			WireSelectionHighlight(resetSelectable, row);
+
+			return row;
+		}
+
+		/// <summary>
+		/// Builds one category section header: a full-width background with a "Label (count)" text,
+		/// mouse click and gamepad trigger both wired to the section toggle (de-duplicated per frame
+		/// in <see cref="HandleHeaderToggle"/>), registered with the content panel, and with the
+		/// gamepad selection highlight wired — the same component pattern as the row buttons.
+		/// </summary>
+		/// <param name="section">The category section this header toggles.</param>
+		private void BuildCategoryHeader(CategorySection section)
+		{
+			GameObject headerObject = new GameObject(CategoryHeaderName);
+			RectTransform rect = headerObject.AddComponent<RectTransform>();
+			rect.SetParent(_scrollContent, false);
+			rect.anchorMin = new Vector2(0f, 1f);
+			rect.anchorMax = new Vector2(1f, 1f);
+			rect.pivot = new Vector2(0.5f, 1f);
+			rect.sizeDelta = new Vector2(0f, RowHeight);
+			rect.anchoredPosition = Vector2.zero;
+			rect.localRotation = Quaternion.identity;
+			rect.localScale = Vector3.one;
+			headerObject.layer = _parentLayer;
+
+			Image headerImage = headerObject.AddComponent<Image>();
+			headerImage.color = CategoryHeaderBackgroundColor;
+			// Raycast target enabled so wheel/drag scrolling works over headers (same as rows).
+			headerImage.raycastTarget = true;
+			section.HeaderBackground = headerImage;
+			section.HeaderRect = rect;
+
+			// Cached delegate values keep the IL2CPP UnityAction wrappers (and their managed
+			// targets) alive for the section's lifetime (same pattern as the row handlers).
+			section.ToggleHandler = () => HandleHeaderToggle(section);
+			section.SelectedHandler = () => SetHeaderHighlight(section, true);
+			section.DeselectedHandler = () => SetHeaderHighlight(section, false);
+
+			Button button = headerObject.AddComponent<Button>();
+			button.onClick.AddListener(section.ToggleHandler);
+
+			// UISelectable derives from UITrigger, which requires a UnityEngine.UI.Selectable on
+			// the same GameObject; the Button added above satisfies that requirement.
+			UISelectable selectable = headerObject.AddComponent<UISelectable>();
+
+			// Same defensive initialization as CreateButton: the game's UISelectable/UITrigger
+			// UnityEvent fields are plain, never-initialized fields on runtime-added components.
+			if (selectable.OnTrigger == null)
+			{
+				selectable.OnTrigger = new UnityEngine.Events.UnityEvent();
+			}
+
+			if (selectable.OnSelected == null)
+			{
+				selectable.OnSelected = new UnityEngine.Events.UnityEvent();
+			}
+
+			if (selectable.OnDeselected == null)
+			{
+				selectable.OnDeselected = new UnityEngine.Events.UnityEvent();
+			}
+
+			if (_contentPanel != null)
+			{
+				_contentPanel.AddSelectable(selectable);
+			}
+
+			// Gamepad submit fires UITrigger.OnTrigger; mouse click fires Button.onClick. Both are
+			// wired and de-duplicated per frame in HandleHeaderToggle.
+			selectable.OnTrigger.AddListener(section.ToggleHandler);
+
+			if (section.SelectedHandler != null)
+			{
+				selectable.OnSelected.AddListener(section.SelectedHandler);
+			}
+
+			if (section.DeselectedHandler != null)
+			{
+				selectable.OnDeselected.AddListener(section.DeselectedHandler);
+			}
+
+			Component headerText = CreateRowText(headerObject.transform, CategoryHeaderLabelName, FormatCategoryHeaderLabel(section), RowFontSize, TextAnchor.MiddleLeft, S1TmpTextAlignment.Left);
+			RectTransform textRect = (RectTransform)headerText.transform;
+			textRect.anchorMin = new Vector2(0f, 0f);
+			textRect.anchorMax = new Vector2(1f, 1f);
+			textRect.pivot = new Vector2(0.5f, 0.5f);
+			textRect.offsetMin = new Vector2(NameLeftInset, LabelVerticalInset);
+			textRect.offsetMax = new Vector2(-NameLeftInset, -LabelVerticalInset);
+			textRect.localRotation = Quaternion.identity;
+			textRect.localScale = Vector3.one;
+		}
+
+		/// <summary>
+		/// Recomputes the vertical layout after a section toggle: positions every visible element
+		/// (category headers always; rows only of expanded sections) top-down at the existing pitch
+		/// and resizes the scroll content to match. No list rebuild, no per-frame cost — called
+		/// from <see cref="HandleHeaderToggle"/> and once at the end of <see cref="Build"/>.
+		/// </summary>
+		private void RelayoutContent()
+		{
+			if (_scrollContent == null)
+			{
+				return;
+			}
+
+			float nextTop = 0f;
+			foreach (CategorySection section in _sections)
+			{
+				if (section.HeaderRect != null)
+				{
+					section.HeaderRect.anchoredPosition = new Vector2(0f, -nextTop);
+				}
+
+				nextTop += RowPitch;
+
+				if (!section.Expanded)
+				{
+					continue;
+				}
+
+				foreach (EditorRow row in section.Rows)
+				{
+					if (row.RowRect != null)
+					{
+						row.RowRect.anchoredPosition = new Vector2(0f, -nextTop);
+					}
+
+					nextTop += RowPitch;
+				}
+			}
+
+			_scrollContent.sizeDelta = new Vector2(_scrollContent.sizeDelta.x, nextTop);
+		}
+
+		/// <summary>
+		/// Formats a category header's text: "Localized label (item count)".
+		/// </summary>
+		/// <param name="section">The category section.</param>
+		/// <returns>The formatted header text.</returns>
+		private static string FormatCategoryHeaderLabel(CategorySection section)
+		{
+			return $"{section.Label} ({section.Entries.Count})";
 		}
 
 		/// <summary>
@@ -727,6 +976,46 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
+		/// Toggles a category section: guards against duplicate same-frame dispatch (Button.onClick
+		/// and UISelectable.OnTrigger can both fire for one physical press), flips the section's rows
+		/// active state, relayouts the content, and resets the scroll to the top so a shrinking list
+		/// never leaves a blank view.
+		/// </summary>
+		/// <param name="section">The category section to toggle.</param>
+		private void HandleHeaderToggle(CategorySection section)
+		{
+			try
+			{
+				int frame = Time.frameCount;
+				if (section.LastActivationFrame == frame)
+				{
+					return;
+				}
+
+				section.LastActivationFrame = frame;
+
+				section.Expanded = !section.Expanded;
+				foreach (EditorRow row in section.Rows)
+				{
+					if (row.RowRect != null)
+					{
+						row.RowRect.gameObject.SetActive(section.Expanded);
+					}
+				}
+
+				RelayoutContent();
+				if (_scrollRect != null)
+				{
+					_scrollRect.verticalNormalizedPosition = 1f;
+				}
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error toggling category section '{section.Label}': {ex}");
+			}
+		}
+
+		/// <summary>
 		/// Commits a typed value from a row limit input field (onSubmit or onEndEdit): parses the
 		/// field text, requires at least 1, and commits through the config manager (save-on-change,
 		/// live-apply). Redundant saves are skipped when the parsed value equals the current
@@ -777,6 +1066,27 @@ namespace S1StackCustomization.Phone
 			catch (Exception ex)
 			{
 				MelonLogger.Error($"S1StackCustomization: error highlighting row '{row.ItemId}': {ex}");
+			}
+		}
+
+		/// <summary>
+		/// Tints the category header background while it is gamepad-selected (reuses the row
+		/// highlight color for a consistent selection look).
+		/// </summary>
+		/// <param name="section">The owning category section.</param>
+		/// <param name="highlighted">True to highlight, false to restore.</param>
+		private static void SetHeaderHighlight(CategorySection section, bool highlighted)
+		{
+			try
+			{
+				if (section.HeaderBackground != null)
+				{
+					section.HeaderBackground.color = highlighted ? RowHighlightColor : CategoryHeaderBackgroundColor;
+				}
+			}
+			catch (Exception ex)
+			{
+				MelonLogger.Error($"S1StackCustomization: error highlighting category header '{section.Label}': {ex}");
 			}
 		}
 
@@ -942,8 +1252,8 @@ namespace S1StackCustomization.Phone
 		}
 
 		/// <summary>
-		/// The per-row state: item ID, cached delegate values, gamepad highlight state, and the
-		/// editable numeric limit input component.
+		/// The per-row state: item ID, cached delegate values, gamepad highlight state, the row
+		/// transform (relayout target), and the editable numeric limit input component.
 		/// </summary>
 		private sealed class EditorRow
 		{
@@ -1006,6 +1316,88 @@ namespace S1StackCustomization.Phone
 			/// The row background image (gamepad selection highlight target).
 			/// </summary>
 			public Image? RowBackground;
+
+			/// <summary>
+			/// The row's RectTransform (vertical relayout target).
+			/// </summary>
+			public RectTransform? RowRect;
+		}
+
+		/// <summary>
+		/// The per-section state: game category, display label, expansion state, toggle de-dupe
+		/// bookkeeping, cached delegate values, header references, and the section's rows.
+		/// </summary>
+		private sealed class CategorySection
+		{
+			/// <summary>
+			/// Initializes the section context (collapsed by default).
+			/// </summary>
+			/// <param name="category">The game item category this section groups.</param>
+			/// <param name="label">The display label (the game's localized category name).</param>
+			/// <param name="entries">The section's catalog entries, in alphabetical order.</param>
+			public CategorySection(S1EItemCategory category, string label, List<S1CatalogEntry> entries)
+			{
+				Category = category;
+				Label = label;
+				Entries = entries;
+				Rows = new List<EditorRow>();
+				LastActivationFrame = -1;
+			}
+
+			/// <summary>
+			/// The game item category this section groups.
+			/// </summary>
+			public readonly S1EItemCategory Category;
+
+			/// <summary>
+			/// The display label (the game's localized category name).
+			/// </summary>
+			public readonly string Label;
+
+			/// <summary>
+			/// The section's catalog entries, in alphabetical order.
+			/// </summary>
+			public readonly List<S1CatalogEntry> Entries;
+
+			/// <summary>
+			/// The section's rows, in display order (built collapsed).
+			/// </summary>
+			public readonly List<EditorRow> Rows;
+
+			/// <summary>
+			/// Whether the section's rows are currently visible (all sections start collapsed).
+			/// </summary>
+			public bool Expanded;
+
+			/// <summary>
+			/// Frame count of the last committed toggle (duplicate-dispatch guard).
+			/// </summary>
+			public int LastActivationFrame;
+
+			/// <summary>
+			/// Cached toggle activation delegate (kept alive for the section's lifetime).
+			/// </summary>
+			public S1UnityAction? ToggleHandler;
+
+			/// <summary>
+			/// Cached gamepad selection highlight delegate (kept alive for the section's lifetime).
+			/// </summary>
+			public S1UnityAction? SelectedHandler;
+
+			/// <summary>
+			/// Cached gamepad deselection highlight delegate (kept alive for the section's lifetime).
+			/// </summary>
+			public S1UnityAction? DeselectedHandler;
+
+			/// <summary>
+			/// The header's RectTransform (vertical relayout target).
+			/// </summary>
+			public RectTransform? HeaderRect;
+
+			/// <summary>
+			/// The header background image (gamepad selection highlight target).
+			/// </summary>
+			public Image? HeaderBackground;
 		}
 
 		/// <summary>

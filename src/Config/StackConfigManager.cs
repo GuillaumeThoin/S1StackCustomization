@@ -10,9 +10,11 @@ using MelonLoader;
 using MelonLoader.Utils;
 #if IL2CPP
 using S1BaseItemDefinition = Il2CppScheduleOne.Core.Items.Framework.BaseItemDefinition;
+using S1EItemCategory = Il2CppScheduleOne.Core.Items.Framework.EItemCategory;
 using S1ItemDefinition = Il2CppScheduleOne.ItemFramework.ItemDefinition;
 #elif MONO
 using S1BaseItemDefinition = ScheduleOne.Core.Items.Framework.BaseItemDefinition;
+using S1EItemCategory = ScheduleOne.Core.Items.Framework.EItemCategory;
 using S1ItemDefinition = ScheduleOne.ItemFramework.ItemDefinition;
 #endif
 
@@ -58,7 +60,7 @@ namespace S1StackCustomization.Config
 		private static readonly Dictionary<string, int> _catalogDefaults = new Dictionary<string, int>();
 
 		/// <summary>
-		/// Catalog entries (item ID + display name) in discovery order, for editor enumeration.
+		/// Catalog entries (item ID + display name + category) in discovery order, for editor enumeration.
 		/// </summary>
 		private static readonly List<CatalogEntry> _catalogEntries = new List<CatalogEntry>();
 
@@ -161,7 +163,7 @@ namespace S1StackCustomization.Config
 		public static int CatalogCount => _catalogDefinitions.Count;
 
 		/// <summary>
-		/// Read-only view of the catalog entries (item ID + display name) in discovery order.
+		/// Read-only view of the catalog entries (item ID + display name + category) in discovery order.
 		/// </summary>
 		public static IReadOnlyList<CatalogEntry> CatalogEntries => _catalogEntries.AsReadOnly();
 
@@ -231,7 +233,7 @@ namespace S1StackCustomization.Config
 
 					_catalogDefinitions[itemId] = baseItemDef;
 					_catalogDefaults[itemId] = baseItemDef.StackLimit;
-					_catalogEntries.Add(new CatalogEntry(itemId, string.IsNullOrEmpty(baseItemDef.Name) ? itemId : baseItemDef.Name));
+					_catalogEntries.Add(new CatalogEntry(itemId, string.IsNullOrEmpty(baseItemDef.Name) ? itemId : baseItemDef.Name, baseItemDef.Category));
 				}
 
 				if (skippedCount > 0)
@@ -326,7 +328,7 @@ namespace S1StackCustomization.Config
 
 		/// <summary>
 		/// A stable catalog identity for a discovered storable item: the item ID used as the
-		/// configuration key and the item's display name.
+		/// configuration key, the item's display name, and the item's game category.
 		/// </summary>
 		public readonly struct CatalogEntry
 		{
@@ -335,10 +337,12 @@ namespace S1StackCustomization.Config
 			/// </summary>
 			/// <param name="itemId">The item ID (configuration key).</param>
 			/// <param name="itemName">The item display name (falls back to the ID when the definition has no name).</param>
-			public CatalogEntry(string itemId, string itemName)
+			/// <param name="category">The item's game category, captured from the definition; used for editor grouping.</param>
+			public CatalogEntry(string itemId, string itemName, S1EItemCategory category)
 			{
 				ItemId = itemId;
 				ItemName = itemName;
+				Category = category;
 			}
 
 			/// <summary>
@@ -350,6 +354,13 @@ namespace S1StackCustomization.Config
 			/// The item display name.
 			/// </summary>
 			public readonly string ItemName;
+
+			/// <summary>
+			/// The item's game category (EItemCategory), captured from the definition; used for
+			/// editor grouping. Never hardcode enum members: enumerate the values present in the
+			/// catalog so the grouping stays correct across game versions that add categories.
+			/// </summary>
+			public readonly S1EItemCategory Category;
 		}
 	}
 }
